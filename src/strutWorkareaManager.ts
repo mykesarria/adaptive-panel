@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+const Main = imports.ui.main;
+const St = imports.gi.St;
+const Panel = imports.ui.panel;
+
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
+
+/**
+ * Owns work-area reservation and native panel strut policy.
+ *
+ * This module intentionally preserves the 2.13.16 behavior byte-for-byte at
+ * the policy level: the controller still decides *when* reservation sync runs,
+ * while this manager owns *how* helpers/chrome/native policy are applied.
+ */
+class StrutWorkareaManager implements AP.StrutWorkareaManagerInstance {
+    private _options: AP.StrutWorkareaManagerOptions;
+
+    constructor(options: AP.StrutWorkareaManagerOptions) {
+        this._options = options;
+    }
+
+    getNativeAutohideMode(panel: Gjs.Panel): string {
+        return CinnamonAdapter.getNativeAutohideMode(panel);
+    }
+
+    invalidateNativePolicyCache(): void {
+        CinnamonAdapter.invalidatePanelAffectsStrutsCache();
+    }
+
+    sync(panel: Gjs.Panel, state: AP.PanelState, geometry: AP.PanelGeometry, prefs: AP.PanelProfileValues, force: boolean): void {
+        const nativeMode = this.getNativeAutohideMode(panel);
+        const nativeReserves = nativeMode === "false";
+        const customGeometry = prefs.customWidthEnabled || prefs.edgeOffsetEnabled || state.fullPanelMode;
+
+        if (!prefs.overlapControlEnabled) {
+            if (nativeReserves && customGeometry) {
+                this._ensureReservationStrut(panel, state, geometry, "native");
+            } else if (!state.nativePolicySynced || state.overlapApplied || state.nativeStrutDirty || force) {
+                this.restoreNative(panel, state);
+            }
+            return;
+        }
+
+        state.nativePolicySynced = false;
+
+        if (prefs.allowWindowOverlap) {
+            if (!this._setPanelAffectsStruts(panel, state, false))
+                return;
+            this.destroyReservation(state);
+            state.overlapApplied = true;
+            state.lastReservationMode = "overlap";
+            state.reservationPixels = 0;
+            return;
+        }
+
+        // Explicit prevention reserves the visible band, including during native hiding.
+        const visible = CinnamonAdapter.getCachedPanelGeometry(panel, state, geometry.monitor);
+        if (visible) {
+            geometry = Object.assign({}, geometry, visible);
+        } else if (!nativeReserves) {
+            geometry = Object.assign({}, geometry);
+            if (panel.panelPosition === Panel.PanelLoc.top)
+                geometry.y = geometry.monitor.y;
+            else if (panel.panelPosition === Panel.PanelLoc.bottom)
+                geometry.y = geometry.monitor.y + geometry.monitor.height - geometry.height;
+            else if (panel.panelPosition === Panel.PanelLoc.left)
+                geometry.x = geometry.monitor.x;
+            else
+                geometry.x = geometry.monitor.x + geometry.monitor.width - geometry.width;
+        }
+        this._ensureReservationStrut(panel, state, geometry, "explicit");
+    }
+
+    restoreNative(panel: Gjs.Panel, state: AP.PanelState): void {
+        try {
+            // Restore Cinnamon's own policy through the compatibility boundary;
+            // intelligent/autohide modes remain Cinnamon-owned.
+            if (!CinnamonAdapter.restoreNativeStrutPolicy(panel))
+                throw new Error("native strut policy unavailable");
+            this.destroyReservation(state);
+            Main.layoutManager.updateChrome();
+            this._options.metrics.workareaUpdates++;
+            state.nativePolicySynced = true;
+        } catch (e) {
+            state.nativePolicySynced = false;
+            state.nativeStrutDirty = true;
+            state.nativeStrutError = true;
+            this._options.onError(`could not restore native strut policy: ${String(e)}`);
+            return;
+        }
+        state.overlapApplied = false;
+        state.nativeStrutDirty = false;
+        state.nativeStrutError = false;
+        state.lastReservationMode = "native-panel";
+        state.reservationPixels = 0;
+    }
+
+    destroyReservation(state: AP.PanelState | null | undefined): void {
+        if (!state)
+            return;
+        const actor = state.strutActor;
+        state.strutActor = null;
+        state.lastStrutGeometry = null;
+        state.reservationPixels = 0;
+        if (!actor)
+            return;
+        try { Main.layoutManager.removeChrome(actor); } catch (e) { }
+        try { actor.destroy(); } catch (e) { }
+    }
+
+    refreshWorkarea(): void {
+        try { Main.layoutManager.updateChrome(); } catch (e) { }
+    }
+
+    private _setPanelAffectsStruts(panel: Gjs.Panel, state: AP.PanelState, affects: boolean): boolean {
+        const ok = CinnamonAdapter.setPanelAffectsStruts(panel, affects);
+        state.nativeStrutDirty = !ok;
+        state.nativeStrutError = !ok;
+        if (!ok)
+            this._options.onError(`could not set panel affectsStruts=${!!affects}`);
+        return ok;
+    }
+
+    private _createReservationActor(panel: Gjs.Panel, state: AP.PanelState, x: number, y: number, width: number, height: number, reserved: number, wanted: string): void {
+        const strut = new St.Widget({
+            name: `adaptive-panel-strut-${String(panel.panelId)}`,
+            reactive: false,
+            opacity: 0,
+            visible: true
+        });
+        state.strutActor = strut;
+        try {
+            // This actor exists only to publish a strut/workarea reservation. It must
+            // never become a Clutter pick target, otherwise DND can hit this invisible
+            // sibling instead of Cinnamon's panel zones beneath the pointer.
+            if (!CinnamonAdapter.setActorHiddenFromPick(strut, true))
+                this._options.onError("could not exclude reservation helper from Clutter picking");
+            Main.layoutManager.addChrome(strut, {
+                visibleInFullscreen: true,
+                affectsStruts: true,
+                affectsInputRegion: false,
+                addToWindowgroup: false
+            });
+            strut.set_size(width, height);
+            strut.set_position(x, y);
+            state.lastStrutGeometry = wanted;
+            state.reservationPixels = reserved;
+            this._options.metrics.strutCreates++;
+            Main.layoutManager.updateChrome();
+            this._options.metrics.workareaUpdates++;
+        } catch (e) {
+            this.destroyReservation(state);
+            this.restoreNative(panel, state);
+            throw e;
+        }
+    }
+
+    private _ensureReservationStrut(panel: Gjs.Panel, state: AP.PanelState, geometry: AP.PanelGeometry, reason: AP.ReservationReason): void {
+        if (!this._setPanelAffectsStruts(panel, state, false))
+            return;
+        state.nativePolicySynced = false;
+        state.overlapApplied = true;
+
+        const monitor = geometry.monitor;
+        let x = monitor.x;
+        let y = monitor.y;
+        let width = monitor.width;
+        let height = monitor.height;
+        let reserved: number;
+
+        if (panel.panelPosition === Panel.PanelLoc.top) {
+            reserved = Math.max(1, (geometry.y - monitor.y) + geometry.height);
+            height = reserved;
+        } else if (panel.panelPosition === Panel.PanelLoc.bottom) {
+            reserved = Math.max(1, (monitor.y + monitor.height) - geometry.y);
+            y = monitor.y + monitor.height - reserved;
+            height = reserved;
+        } else if (panel.panelPosition === Panel.PanelLoc.left) {
+            reserved = Math.max(1, (geometry.x - monitor.x) + geometry.width);
+            width = reserved;
+        } else {
+            reserved = Math.max(1, (monitor.x + monitor.width) - geometry.x);
+            x = monitor.x + monitor.width - reserved;
+            width = reserved;
+        }
+
+        // Maximized windows are rectangular. Reserve a full band along the
+        // panel edge even when the visual panel has a shorter custom length.
+        const wanted = `${x}:${y}:${width}:${height}`;
+        if (!state.strutActor) {
+            this._createReservationActor(panel, state, x, y, width, height, reserved, wanted);
+        } else if (state.lastStrutGeometry !== wanted) {
+            try {
+                state.strutActor.set_size(width, height);
+                state.strutActor.set_position(x, y);
+                state.lastStrutGeometry = wanted;
+                state.reservationPixels = reserved;
+                this._options.metrics.strutUpdates++;
+                Main.layoutManager.updateChrome();
+                this._options.metrics.workareaUpdates++;
+            } catch (e) {
+                this.destroyReservation(state);
+                this._createReservationActor(panel, state, x, y, width, height, reserved, wanted);
+            }
+        } else {
+            state.reservationPixels = reserved;
+            this._options.metrics.strutReuses++;
+        }
+        state.lastReservationMode = `helper-${reason}`;
+    }
+}
+
+var api = { StrutWorkareaManager };
+if (typeof module !== "undefined")
+    module.exports = api;

@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "none",
+    "lib": [
+      "ES2020"
+    ],
+    "types": [],
+    "strict": true,
+    "alwaysStrict": false,
+    "noEmitOnError": true,
+    "useDefineForClassFields": false,
+    "erasableSyntaxOnly": true,
+    "skipLibCheck": false,
+    "forceConsistentCasingInFileNames": true,
+    "newLine": "lf",
+    "sourceMap": true,
+    "inlineSources": true,
+    "composite": true,
+    "declaration": true,
+    "rootDir": "./src",
+    "outDir": "./.build"
+  }
+}

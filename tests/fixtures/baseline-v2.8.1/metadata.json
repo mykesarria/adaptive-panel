@@ -1,0 +1,10 @@
+{
+  "uuid": "adaptive-panel-transparency@local",
+  "name": "Adaptive Panel",
+  "description": "Stabilized independent panel profiles with event-driven updates and flicker-free workspace switching.",
+  "version": "2.8.1",
+  "url": "https://github.com/linuxmint/cinnamon",
+  "cinnamon-version": [
+    "6.6"
+  ]
+}

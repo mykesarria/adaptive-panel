@@ -1,0 +1,32 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../.build/extension.tsbuildinfo"
+  },
+  "files": [
+    "../src/extension.ts",
+    "../types/cinnamon.d.ts",
+    "../types/domain.d.ts",
+    "../types/settings.d.ts",
+    "../types/controller.d.ts",
+    "../types/panelProfiles.d.ts",
+    "../types/cinnamonAdapter.d.ts",
+    "../types/diagnosticsWriter.d.ts",
+    "../types/windowTracker.d.ts",
+    "../types/updateScheduler.d.ts",
+    "../types/geometryEngine.d.ts",
+    "../types/panelOwnership.d.ts",
+    "../types/strutWorkareaManager.d.ts",
+    "../types/styleEngine.d.ts",
+    "../types/panelHeightManager.d.ts",
+    "../types/panelStateManager.d.ts",
+    "../types/panelGeometryManager.d.ts",
+    "../types/panelSyncCoordinator.d.ts",
+    "../types/nativeInteractionCoordinator.d.ts",
+    "../types/signalRegistry.d.ts",
+    "../types/panelRuntimeObserver.d.ts",
+    "../types/panelContextMenuIntegration.d.ts",
+    "../types/nativeAutohideBridge.d.ts",
+    "../types/i18n.d.ts"
+  ]
+}

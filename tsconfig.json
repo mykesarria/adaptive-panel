@@ -1,0 +1,71 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "configs/i18n.json"
+    },
+    {
+      "path": "configs/extension.json"
+    },
+    {
+      "path": "configs/windowPolicy.json"
+    },
+    {
+      "path": "configs/windowRounder.json"
+    },
+    {
+      "path": "configs/panelProfiles.json"
+    },
+    {
+      "path": "configs/cinnamonAdapter.json"
+    },
+    {
+      "path": "configs/diagnosticsWriter.json"
+    },
+    {
+      "path": "configs/windowTracker.json"
+    },
+    {
+      "path": "configs/updateScheduler.json"
+    },
+    {
+      "path": "configs/geometryEngine.json"
+    },
+    {
+      "path": "configs/panelOwnership.json"
+    },
+    {
+      "path": "configs/strutWorkareaManager.json"
+    },
+    {
+      "path": "configs/styleEngine.json"
+    },
+    {
+      "path": "configs/panelHeightManager.json"
+    },
+    {
+      "path": "configs/panelStateManager.json"
+    },
+    {
+      "path": "configs/nativeAutohideBridge.json"
+    },
+    {
+      "path": "configs/panelGeometryManager.json"
+    },
+    {
+      "path": "configs/panelSyncCoordinator.json"
+    },
+    {
+      "path": "configs/nativeInteractionCoordinator.json"
+    },
+    {
+      "path": "configs/signalRegistry.json"
+    },
+    {
+      "path": "configs/panelRuntimeObserver.json"
+    },
+    {
+      "path": "configs/panelContextMenuIntegration.json"
+    }
+  ]
+}

@@ -1,0 +1,499 @@
+{
+  "layout": {
+    "type": "layout",
+    "pages": [
+      "opacity-page",
+      "geometry-page",
+      "style-page",
+      "behavior-page",
+      "windows-page"
+    ],
+    "opacity-page": {
+      "type": "custom",
+      "title": "Opacidade",
+      "sections": [
+        "opacity-section",
+        "adaptive-section"
+      ],
+      "file": "settingsPage.py",
+      "widget": "ScrollableSettingsPage",
+      "profile-aware": true
+    },
+    "geometry-page": {
+      "type": "custom",
+      "title": "Geometria",
+      "sections": [
+        "height-section",
+        "width-section",
+        "offset-section",
+        "adaptive-panel-section"
+      ],
+      "file": "settingsPage.py",
+      "widget": "ScrollableSettingsPage",
+      "profile-aware": true
+    },
+    "style-page": {
+      "type": "custom",
+      "title": "Estilo",
+      "sections": [
+        "color-section",
+        "corners-section",
+        "shadow-section"
+      ],
+      "file": "settingsPage.py",
+      "widget": "ScrollableSettingsPage",
+      "profile-aware": true
+    },
+    "behavior-page": {
+      "type": "custom",
+      "title": "Comportamento",
+      "sections": [
+        "overlap-section",
+        "fullscreen-section",
+        "notes-section"
+      ],
+      "file": "settingsPage.py",
+      "widget": "ScrollableSettingsPage",
+      "profile-aware": true
+    },
+    "opacity-section": {
+      "type": "section",
+      "title": "Opacidade do painel",
+      "keys": [
+        "normal-opacity",
+        "adaptive-enabled",
+        "window-opacity",
+        "transition-duration",
+        "info-opacity"
+      ]
+    },
+    "adaptive-section": {
+      "type": "section",
+      "title": "Detecção adaptativa",
+      "keys": [
+        "touch-tolerance"
+      ]
+    },
+    "target-section": {
+      "type": "section",
+      "title": "Painel alvo",
+      "keys": [
+        "target-mode"
+      ]
+    },
+    "height-section": {
+      "type": "section",
+      "title": "Altura",
+      "keys": [
+        "custom-height-enabled",
+        "panel-height"
+      ]
+    },
+    "width-section": {
+      "type": "section",
+      "title": "Largura e alinhamento",
+      "keys": [
+        "custom-width-enabled",
+        "width-mode",
+        "width-percent",
+        "width-pixels",
+        "content-padding",
+        "alignment",
+        "side-margin"
+      ]
+    },
+    "offset-section": {
+      "type": "section",
+      "title": "Painel flutuante",
+      "keys": [
+        "edge-offset-enabled",
+        "edge-margin"
+      ]
+    },
+    "color-section": {
+      "type": "section",
+      "title": "Cor de fundo",
+      "keys": [
+        "use-custom-color",
+        "custom-color"
+      ]
+    },
+    "corners-section": {
+      "type": "section",
+      "title": "Cantos",
+      "keys": [
+        "rounded-corners-enabled",
+        "corner-radius"
+      ]
+    },
+    "shadow-section": {
+      "type": "section",
+      "title": "Sombra",
+      "keys": [
+        "style-shadow-enabled",
+        "shadow-blur",
+        "shadow-opacity"
+      ]
+    },
+    "overlap-section": {
+      "type": "section",
+      "title": "Sobreposição de janelas",
+      "keys": [
+        "overlap-control-enabled",
+        "allow-window-overlap"
+      ]
+    },
+    "fullscreen-section": {
+      "type": "section",
+      "title": "Tela cheia",
+      "keys": [
+        "custom-fullscreen-enabled",
+        "fullscreen-behavior"
+      ]
+    },
+    "notes-section": {
+      "type": "section",
+      "title": "Observações",
+      "keys": [
+        "info-native",
+        "info-optional"
+      ]
+    },
+    "windows-page": {
+      "type": "custom",
+      "title": "Janelas",
+      "sections": [
+        "window-corners-section"
+      ],
+      "file": "settingsPage.py",
+      "widget": "ScrollableSettingsPage",
+      "profile-aware": false
+    },
+    "window-corners-section": {
+      "type": "section",
+      "title": "Cantos das janelas (experimental)",
+      "keys": [
+        "window-corners-info",
+        "window-corners-enabled",
+        "window-corner-radius",
+        "window-corners-skip-maximized",
+        "window-corners-skip-tiled",
+        "window-corners-exclude"
+      ]
+    },
+    "adaptive-panel-section": {
+      "type": "section",
+      "title": "Ao maximizar",
+      "keys": [
+        "adaptive-attach-enabled",
+        "adaptive-full-panel-enabled",
+        "adaptive-attach-info"
+      ]
+    }
+  },
+  "normal-opacity": {
+    "type": "scale",
+    "default": 75,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "units": "%",
+    "description": "Opacidade normal"
+  },
+  "adaptive-enabled": {
+    "type": "switch",
+    "default": true,
+    "description": "Opacidade adaptativa"
+  },
+  "window-opacity": {
+    "type": "scale",
+    "default": 95,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "units": "%",
+    "description": "Opacidade com janela",
+    "dependency": "adaptive-enabled"
+  },
+  "transition-duration": {
+    "type": "spinbutton",
+    "default": 180,
+    "min": 0,
+    "max": 2000,
+    "step": 10,
+    "units": "ms",
+    "description": "Duração da transição"
+  },
+  "touch-tolerance": {
+    "type": "spinbutton",
+    "default": 2,
+    "min": 0,
+    "max": 20,
+    "step": 1,
+    "units": "px",
+    "description": "Tolerância de contato",
+    "dependency": "adaptive-enabled"
+  },
+  "target-mode": {
+    "type": "combobox",
+    "default": "main",
+    "description": "Painéis",
+    "options": {
+      "Painel principal": "main",
+      "Todos os painéis horizontais": "all"
+    }
+  },
+  "custom-height-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Usar altura personalizada"
+  },
+  "panel-height": {
+    "type": "spinbutton",
+    "default": 48,
+    "min": 20,
+    "max": 120,
+    "step": 1,
+    "units": "px",
+    "description": "Altura do painel",
+    "dependency": "custom-height-enabled"
+  },
+  "custom-width-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Usar largura personalizada"
+  },
+  "width-mode": {
+    "type": "combobox",
+    "default": "percent",
+    "description": "Tipo de largura",
+    "options": {
+      "Percentual do monitor": "percent",
+      "Largura fixa": "fixed",
+      "Ajustar ao conteúdo (experimental)": "content",
+      "Quase largura total": "full"
+    },
+    "dependency": "custom-width-enabled"
+  },
+  "width-percent": {
+    "type": "scale",
+    "default": 72,
+    "min": 20,
+    "max": 100,
+    "step": 1,
+    "units": "%",
+    "description": "Largura proporcional",
+    "dependency": "custom-width-enabled"
+  },
+  "width-pixels": {
+    "type": "spinbutton",
+    "default": 900,
+    "min": 200,
+    "max": 4000,
+    "step": 10,
+    "units": "px",
+    "description": "Largura fixa",
+    "dependency": "custom-width-enabled"
+  },
+  "content-padding": {
+    "type": "spinbutton",
+    "default": 24,
+    "min": 0,
+    "max": 200,
+    "step": 2,
+    "units": "px",
+    "description": "Folga do conteúdo",
+    "dependency": "custom-width-enabled"
+  },
+  "alignment": {
+    "type": "combobox",
+    "default": "center",
+    "description": "Alinhamento",
+    "options": {
+      "Esquerda": "left",
+      "Centro": "center",
+      "Direita": "right"
+    },
+    "dependency": "custom-width-enabled"
+  },
+  "side-margin": {
+    "type": "spinbutton",
+    "default": 12,
+    "min": 0,
+    "max": 300,
+    "step": 1,
+    "units": "px",
+    "description": "Margem lateral",
+    "dependency": "custom-width-enabled"
+  },
+  "edge-offset-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Painel flutuante"
+  },
+  "edge-margin": {
+    "type": "spinbutton",
+    "default": 8,
+    "min": 0,
+    "max": 120,
+    "step": 1,
+    "units": "px",
+    "description": "Distância da borda",
+    "dependency": "edge-offset-enabled"
+  },
+  "use-custom-color": {
+    "type": "switch",
+    "default": false,
+    "description": "Usar cor personalizada"
+  },
+  "custom-color": {
+    "type": "colorchooser",
+    "default": "rgb(30,30,30)",
+    "description": "Cor de fundo",
+    "dependency": "use-custom-color"
+  },
+  "rounded-corners-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Arredondar cantos"
+  },
+  "corner-radius": {
+    "type": "spinbutton",
+    "default": 14,
+    "min": 0,
+    "max": 64,
+    "step": 1,
+    "units": "px",
+    "description": "Raio dos cantos",
+    "dependency": "rounded-corners-enabled"
+  },
+  "style-shadow-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Adicionar sombra"
+  },
+  "shadow-blur": {
+    "type": "spinbutton",
+    "default": 16,
+    "min": 0,
+    "max": 64,
+    "step": 1,
+    "units": "px",
+    "description": "Desfoque da sombra",
+    "dependency": "style-shadow-enabled"
+  },
+  "shadow-opacity": {
+    "type": "scale",
+    "default": 30,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "units": "%",
+    "description": "Opacidade da sombra",
+    "dependency": "style-shadow-enabled"
+  },
+  "overlap-control-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Controlar sobreposição"
+  },
+  "allow-window-overlap": {
+    "type": "switch",
+    "default": true,
+    "description": "Permitir janelas atrás do painel",
+    "dependency": "overlap-control-enabled"
+  },
+  "custom-fullscreen-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Personalizar tela cheia"
+  },
+  "fullscreen-behavior": {
+    "type": "combobox",
+    "default": "adaptive",
+    "description": "Comportamento",
+    "options": {
+      "Usar opacidade adaptativa": "adaptive",
+      "Manter opacidade padrão": "default",
+      "Ocultar o painel": "hide"
+    },
+    "dependency": "custom-fullscreen-enabled"
+  },
+  "info-opacity": {
+    "type": "label",
+    "description": "0% = transparente; 100% = opaco. A opacidade adaptativa usa o valor acima quando uma janela toca o painel ou entra em tela cheia."
+  },
+  "info-native": {
+    "type": "label",
+    "description": "Sem personalizações extras, somente a opacidade do fundo é alterada. O restante continua sob controle do Cinnamon."
+  },
+  "info-optional": {
+    "type": "label",
+    "description": "Altura, largura, posição, cantos, sombra e comportamento das janelas só mudam quando a opção correspondente é ativada."
+  },
+  "adaptive-attach-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Encostar na borda",
+    "dependency": "edge-offset-enabled",
+    "tooltip": "Com janela maximizada, remove apenas o afastamento da borda. Largura, margens laterais, cantos e sombra são mantidos."
+  },
+  "window-corners-info": {
+    "type": "label",
+    "description": "Experimental no X11. Arredonda o quadro da janela e reduz automaticamente residuos da sombra nos cantos. Nao altera o tema GTK nem a area de clique."
+  },
+  "window-corners-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Arredondar janelas (experimental)"
+  },
+  "window-corner-radius": {
+    "type": "spinbutton",
+    "default": 12,
+    "min": 0,
+    "max": 48,
+    "step": 1,
+    "units": "px",
+    "description": "Raio dos cantos",
+    "dependency": "window-corners-enabled"
+  },
+  "window-corners-skip-maximized": {
+    "type": "switch",
+    "default": true,
+    "description": "Ignorar janelas maximizadas",
+    "dependency": "window-corners-enabled"
+  },
+  "window-corners-skip-tiled": {
+    "type": "switch",
+    "default": true,
+    "description": "Ignorar janelas encaixadas",
+    "dependency": "window-corners-enabled"
+  },
+  "window-corners-exclude": {
+    "type": "entry",
+    "default": "",
+    "description": "Aplicativos excluídos (WM_CLASS)",
+    "dependency": "window-corners-enabled",
+    "tooltip": "Separe os nomes por vírgulas. Ex.: Firefox, Google-chrome. Tela cheia, menus e área de trabalho são sempre ignorados."
+  },
+  "adaptive-attach-info": {
+    "type": "label",
+    "description": "As opções são independentes. “Encostar na borda” remove apenas o afastamento. “Usar largura total” também remove margens, cantos e sombra. O estilo personalizado volta ao restaurar a janela."
+  },
+  "adaptive-full-panel-enabled": {
+    "type": "switch",
+    "default": false,
+    "description": "Usar largura total",
+    "tooltip": "Com janela maximizada ou em tela cheia, o painel ocupa toda a largura, zera margens e afastamento e remove cantos e sombra temporariamente."
+  },
+  "panel-profiles-json": {
+    "type": "entry",
+    "default": "",
+    "description": "Perfis de painel (interno)"
+  },
+  "selected-panel-id": {
+    "type": "entry",
+    "default": "",
+    "description": "Painel selecionado (interno)"
+  }
+}

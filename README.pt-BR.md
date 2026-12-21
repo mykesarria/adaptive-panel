@@ -1,0 +1,26 @@
+# Adaptive Panel 3.6.0
+
+Adaptive Panel é uma extensão event-driven para Cinnamon com perfis por painel, opacidade, geometria, painel flutuante, cantos arredondados e comportamentos adaptativos, preservando a soberania do Cinnamon durante interações nativas.
+
+## 3.6.0 — Linux Mint 27 e docks estáveis
+
+- **Linux Mint 27 / Cinnamon 6.8:** validado em Wayland numa máquina real com Cinnamon 6.8.7. O teste cobriu perfis, edição do painel, applets novos, Overview e Expo, gestos do touchpad, ocultação automática e inteligente, janelas maximizadas e em tela cheia, mudanças de posição e altura, persistência e a instalação. O "ajuste ao conteúdo" passou a contar a borda do painel, que o Cinnamon 6.8.5+ desconta do espaço dos applets.
+- **Ajustar ao conteúdo agora é estável.** É o modo para montar um painel estilo dock, centralizado e do tamanho dos applets. Ele foi verificado quadro a quadro: o comprimento acompanha applets inseridos, removidos ou que mudam de largura em até 3 quadros, sem o painel sair do lugar, inclusive com ocultação automática e inteligente. Um dock vazio continua visível como um quadrado clicável e, no modo de edição, cresce para receber applets.
+- **Mais leve em PCs fracos:** arrastar ou redimensionar uma janela não dispara mais uma sincronização do painel a cada quadro; o painel só é reavaliado quando a janela começa ou deixa de encostar nele. Num i3-7100U, o custo extra da extensão ao arrastar caiu de cerca de 10 para menos de 2 pontos de um núcleo.
+- As mensagens do instalador e do diagnóstico não mandam mais reiniciar o Cinnamon, o que no Wayland encerra a sessão.
+
+Detalhes em `CHANGELOG.md` e em `docs/audits/AUDITORIA-MINT-27-WAYLAND-6.8.7.md`.
+
+## Indicadores de janelas
+
+Na aba **Estilo**, cada perfil de painel pode ativar indicadores personalizados para a Lista de janelas e a Lista de janelas agrupadas. O padrão permanece **desativado**, preservando integralmente o tema do Cinnamon. Quando ativado, foco e janela apenas aberta têm estilos, cores e opacidades independentes; a cor pode ser personalizada ou derivada do ícone do aplicativo. Há ainda espessura, comprimento e sete estilos: Bolinhas, Quadrados, Traços, Segmentado, Sólido, Ciliora e Metro. Os estilos funcionam também em painéis verticais e representam até quatro janelas de um grupo.
+
+## Plataformas
+
+- Cinnamon 6.6.x / X11: validado.
+- Cinnamon 6.6.9 / Wayland: validado experimentalmente; não será classificado como estável antes da estabilização upstream Cinnamon/Muffin.
+- Linux Mint 27 beta / Cinnamon 6.8.7 / Wayland: validado em máquina real; segue experimental como todo Wayland, pela regra acima.
+- Linux Mint 27 / X11: ainda não validado em máquina real (só um teste de renderização em X11 aninhado no Cinnamon 6.8.4).
+- Cantos das janelas: recurso opt-in/experimental em X11 e Wayland.
+
+UUID público: `adaptive-panel@mykesarria`. Licença: GPL-3.0-or-later.

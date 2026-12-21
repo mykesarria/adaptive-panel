@@ -1,0 +1,611 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+const Mainloop = imports.mainloop;
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
+const SchedulerModule: AP.UpdateSchedulerModule = localModules?.updateScheduler.api ?? require("./updateScheduler");
+
+const REBUILD_DELAY_MS = 350;
+const PROFILE_SETTLE_DELAY_MS = 120;
+const WORKSPACE_SETTLE_DELAY_MS = 48;
+const SHELL_SETTLE_DELAY_MS = 96;
+const OVERVIEW_STYLE_SETTLE_DELAY_MS = 130;
+const PANEL_TOPOLOGY_SETTLE_DELAY_MS = 250;
+const PANEL_TOPOLOGY_REBUILD_DELAY_MS = 50;
+const WORKSPACE_COMPLETION_LATCH_MS = 16;
+const WORKSPACE_ANIMATION_SIGNALS = "workspace-animation";
+
+type WorkspaceActor = Gjs.WindowActor & { origX?: number; origY?: number };
+
+function hasWorkspaceAnimationMarker(actor: WorkspaceActor): boolean {
+    return !actor.is_finalized?.() && !actor.is_destroyed?.() &&
+        Number.isFinite(actor.origX) && Number.isFinite(actor.origY);
+}
+
+function hasWorkspaceMotion(actor: WorkspaceActor): boolean {
+    return hasWorkspaceAnimationMarker(actor) && !!(actor.get_transition?.("x") || actor.get_transition?.("y"));
+}
+
+/**
+ * Coordinates Cinnamon-owned interaction windows and their one-shot settles.
+ *
+ * This is deliberately a temporal/orchestration boundary. It does not calculate
+ * panel geometry/style/struts. It decides only when Adaptive Panel must yield to
+ * Cinnamon, preserve pending work, and perform one reconciliation afterwards.
+ */
+class NativeInteractionCoordinator implements AP.NativeInteractionCoordinatorInstance {
+    private _options: AP.NativeInteractionCoordinatorOptions;
+    private _profileSettleId = 0;
+    private _profileSettlePanelIds: Set<string> | null = null;
+    private _workspaceSettleId = 0;
+    private _workspaceSwitching = false;
+    private _workspaceCompletionLatched = false;
+    private _workspaceCompletionLatchId = 0;
+    private _workspaceAnimation: { actors: Set<WorkspaceActor>; idle: number } | null = null;
+    private _retiredWorkspaceActors = new WeakSet<WorkspaceActor>();
+    private _shellTransitionSources = new Set<string>();
+    private _shellSettleId = 0;
+    private _overviewStyleSettleId = 0;
+    private _overviewStyleDeferred = false;
+    private _styleTransitionSuppressed = false;
+    // The Overview `hiding` pass actually ran (was not deferred) in this cycle.
+    private _overviewExitSynced = false;
+    private _panelTopologySettleId = 0;
+    private _panelEditModeActive = false;
+    private _panelEditPreviewSync = false;
+    private _shellViewSync = false;
+    private _rebuildId = 0;
+    private _deferredRebuildReason: string | null = null;
+
+    constructor(options: AP.NativeInteractionCoordinatorOptions) {
+        this._options = options;
+    }
+
+    get panelEditModeActive(): boolean { return this._panelEditModeActive; }
+    get panelEditPreviewSync(): boolean { return this._panelEditPreviewSync; }
+    get shellViewSync(): boolean { return this._shellViewSync; }
+    get overviewStyleDeferred(): boolean { return this._overviewStyleDeferred; }
+    get styleTransitionSuppressed(): boolean { return this._styleTransitionSuppressed; }
+    get rebuildPending(): boolean { return this._rebuildId !== 0; }
+    get rebuildSourceId(): number { return this._rebuildId; }
+    get profileSettleSourceId(): number { return this._profileSettleId; }
+    get workspaceSettleSourceId(): number { return this._workspaceSettleId; }
+    get workspaceCompletionLatchSourceId(): number { return this._workspaceCompletionLatchId; }
+    get shellSettleSourceId(): number { return this._shellSettleId; }
+    get panelTopologySettleSourceId(): number { return this._panelTopologySettleId; }
+    get deferredRebuildReason(): string | null { return this._deferredRebuildReason; }
+
+    initialize(): void {
+        this._panelEditModeActive = !!this._options.readPanelEditMode();
+        if (this._panelEditModeActive)
+            this._options.ownership.acquire("panel-edit");
+    }
+
+    cancelAll(): void {
+        this.cancelRebuild();
+        this.cancelProfileSettledSync();
+        this.cancelWorkspaceSync();
+        this.cancelWorkspaceCompletionLatch();
+        this._stopWatchingWorkspaceAnimation();
+        this.cancelShellSettledSync();
+        this._cancelOverviewStyleSync();
+        this.cancelPanelTopologySettle();
+        this._workspaceSwitching = false;
+        this._workspaceCompletionLatched = false;
+        this._shellTransitionSources.clear();
+        this._overviewExitSynced = false;
+        this._panelEditModeActive = false;
+        this._panelEditPreviewSync = false;
+        this._shellViewSync = false;
+        this._deferredRebuildReason = null;
+        this._options.ownership.clear();
+    }
+
+    scheduleProfileSettledSync(panelIds?: Set<string>): void {
+        let targets = panelIds ? new Set(panelIds) : null;
+        if (this._profileSettleId) {
+            if (!this._profileSettlePanelIds)
+                targets = null;
+            else if (targets)
+                for (const id of this._profileSettlePanelIds) targets.add(id);
+        }
+        this.cancelProfileSettledSync();
+        this._profileSettlePanelIds = targets;
+        const id = Mainloop.timeout_add(PROFILE_SETTLE_DELAY_MS, () => {
+            if (this._profileSettleId !== id) return false;
+            if (this._options.isEnabled() && CinnamonAdapter.isPointerBusy(true))
+                return true;
+            this._profileSettleId = 0;
+            const settledPanels = this._profileSettlePanelIds;
+            this._profileSettlePanelIds = null;
+            if (!this._options.isEnabled())
+                return false;
+            try {
+                if (this._panelEditModeActive)
+                    this.syncPanelEditPreview();
+                else if (this._options.ownership.nativeReasons.includes("shell:overview"))
+                    this.syncShellView();
+                else if (settledPanels)
+                    this._options.syncAll(false, 0, new Map(Array.from(settledPanels, panelId => [panelId, SchedulerModule.DIRTY_ALL])));
+                else
+                    this._options.syncAll(true);
+            } catch (e) {
+                this._options.onError(`settled profile sync failed: ${String(e)}`);
+            }
+            return false;
+        });
+        this._profileSettleId = id;
+    }
+
+    cancelProfileSettledSync(): void {
+        if (this._profileSettleId)
+            try { Mainloop.source_remove(this._profileSettleId); } catch (e) { }
+        this._profileSettleId = 0;
+        this._profileSettlePanelIds = null;
+    }
+
+    onPanelEditModeChanged(): void {
+        if (!this._options.isEnabled())
+            return;
+        const active = !!this._options.readPanelEditMode();
+        if (active === this._panelEditModeActive)
+            return;
+
+        this._panelEditModeActive = active;
+        if (active) {
+            // Native DND owns allocation while panel edit mode is active.
+            this._options.ownership.acquire("panel-edit");
+            this._options.updateScheduler.cancel();
+            this._options.writeDiagnostics();
+            return;
+        }
+
+        this._options.ownership.release("panel-edit");
+        this.reconcileAfterOwnership("panel-edit");
+        this._options.writeDiagnostics();
+    }
+
+    syncPanelEditPreview(force = true): void {
+        if (!this._options.isEnabled() || !this._panelEditModeActive)
+            return;
+        if (CinnamonAdapter.isPointerBusy(true)) {
+            this.scheduleProfileSettledSync();
+            return;
+        }
+        this._panelEditPreviewSync = true;
+        try {
+            if (force)
+                this._options.syncAll(true);
+            else
+                this._options.syncAll(false,
+                    SchedulerModule.DIRTY_GEOMETRY | SchedulerModule.DIRTY_STYLE | SchedulerModule.DIRTY_DIAGNOSTICS,
+                    null);
+        } finally {
+            this._panelEditPreviewSync = false;
+        }
+    }
+
+    syncShellView(globalMask?: number): void {
+        if (!this._options.isEnabled())
+            return;
+        this._shellViewSync = true;
+        try {
+            if (globalMask === undefined)
+                this._options.syncAll(false);
+            else
+                this._options.syncAll(false, globalMask);
+        }
+        catch (e) { this._options.onError(`shell view sync failed: ${String(e)}`); }
+        finally { this._shellViewSync = false; }
+    }
+
+    deferSync(force: boolean, globalMask?: number, panelMasks?: Map<string, number> | null): boolean {
+        const pointerBusy = CinnamonAdapter.isPointerBusy(true);
+        if (pointerBusy)
+            this.scheduleProfileSettledSync();
+        if (!pointerBusy && !this._options.ownership.isCinnamonOwned())
+            return false;
+
+        if (!pointerBusy && this._shellViewSync && this._options.ownership.nativeReasons.every(reason =>
+            reason === "shell:overview" || reason === "shell:overview:hiding" || reason === "shell-settle"))
+            return false;
+
+        // Explicit editor preview may cross only the panel-edit barrier. Other
+        // concurrent Cinnamon owners still win.
+        if (!pointerBusy && this._panelEditPreviewSync && this._panelEditModeActive) {
+            const reasons = this._options.ownership.nativeReasons;
+            if (reasons.length === 1 && reasons[0] === "panel-edit")
+                return false;
+        }
+
+        this._options.metrics.ownershipDeferrals++;
+        let windowDirty = false;
+        if (force || (globalMask === undefined && panelMasks === undefined)) {
+            this._options.updateScheduler.markGlobal(SchedulerModule.DIRTY_ALL);
+            windowDirty = true;
+        } else {
+            const globalDirty = Number(globalMask) || 0;
+            if (globalDirty) {
+                this._options.updateScheduler.markGlobal(globalDirty);
+                windowDirty = windowDirty || !!(globalDirty & SchedulerModule.DIRTY_WINDOWS);
+            }
+            if (panelMasks) {
+                for (const [panelId, mask] of panelMasks.entries()) {
+                    const dirty = Number(mask) || 0;
+                    if (!dirty)
+                        continue;
+                    this._options.updateScheduler.markPanel(panelId, dirty);
+                    windowDirty = windowDirty || !!(dirty & SchedulerModule.DIRTY_WINDOWS);
+                }
+            }
+        }
+        if (windowDirty)
+            this._options.invalidateWindowSnapshot();
+        this._options.writeDiagnostics();
+        return true;
+    }
+
+    reconcileAfterOwnership(context: string): void {
+        if (!this._options.isEnabled())
+            return;
+        if (this._options.ownership.isCinnamonOwned()) {
+            if (this._shellTransitionSources.has("overview"))
+                this.syncShellView();
+            return;
+        }
+        this._options.metrics.ownershipReconciliations++;
+        this._options.watchExistingWindows();
+        if (this._deferredRebuildReason) {
+            const reason = this._deferredRebuildReason;
+            this._deferredRebuildReason = null;
+            this.scheduleRebuild(`ownership-release:${context}:${reason}`, 50);
+            return;
+        }
+        try { this._options.syncAll(false); }
+        catch (e) { this._options.onError(`ownership reconciliation failed (${context}): ${String(e)}`); }
+    }
+
+    beginWorkspaceSwitch(windowActors: Gjs.WindowActor[] = []): void {
+        if (!this._options.isEnabled())
+            return;
+
+        this._stopWatchingWorkspaceAnimation();
+        const actors = new Set(windowActors.filter(actor => typeof actor.get_transition === "function" &&
+            hasWorkspaceAnimationMarker(actor) && (!this._retiredWorkspaceActors.has(actor) || hasWorkspaceMotion(actor))));
+        // Cinnamon may emit completion re-entrantly before this handler. Keep a
+        // one-turn latch so the matching begin can consume it.
+        if (this._workspaceCompletionLatched) {
+            this.cancelWorkspaceCompletionLatch();
+            if (![...actors].some(hasWorkspaceMotion)) {
+                this._finishWorkspaceSwitch();
+                return;
+            }
+        }
+
+        this._workspaceSwitching = true;
+        this._options.ownership.acquire("workspace-switch");
+        this.cancelWorkspaceSync();
+        this._options.updateScheduler.cancel();
+        if (actors.size > 0)
+            this._watchWorkspaceAnimation(actors);
+    }
+
+    completeWorkspaceSwitch(): void {
+        if (!this._options.isEnabled())
+            return;
+
+        if (!this._workspaceSwitching) {
+            this.cancelWorkspaceCompletionLatch();
+            this._workspaceCompletionLatched = true;
+            const id = Mainloop.timeout_add(WORKSPACE_COMPLETION_LATCH_MS, () => {
+                if (this._workspaceCompletionLatchId !== id) return false;
+                this._workspaceCompletionLatchId = 0;
+                this._workspaceCompletionLatched = false;
+                return false;
+            });
+            this._workspaceCompletionLatchId = id;
+            return;
+        }
+
+        if (this._workspaceAnimation && [...this._workspaceAnimation.actors].some(hasWorkspaceMotion))
+            return;
+        this._finishWorkspaceSwitch();
+    }
+
+    private _finishWorkspaceSwitch(): void {
+        this._stopWatchingWorkspaceAnimation();
+        this._workspaceSwitching = false;
+        this._options.ownership.release("workspace-switch");
+        this._options.watchExistingWindows();
+        this.scheduleWorkspaceSync();
+    }
+
+    private _watchWorkspaceAnimation(actors: Set<WorkspaceActor>): void {
+        const watch = { actors, idle: 0 };
+        this._workspaceAnimation = watch;
+        const checkAfterSignal = (): void => {
+            if (this._workspaceAnimation !== watch || watch.idle)
+                return;
+            // Native onComplete can be skipped on cancellation. Recheck after the
+            // signal stack so replacement transitions and normal completion win.
+            watch.idle = Mainloop.idle_add(() => {
+                if (this._workspaceAnimation !== watch)
+                    return false;
+                watch.idle = 0;
+                if (this._options.isEnabled() && ![...actors].some(hasWorkspaceMotion)) {
+                    for (const actor of actors)
+                        if (hasWorkspaceAnimationMarker(actor)) this._retiredWorkspaceActors.add(actor);
+                    this._finishWorkspaceSwitch();
+                }
+                return false;
+            });
+        };
+        for (const actor of actors) {
+            this._options.signals.connect(actor, "transition-stopped::x", checkAfterSignal, WORKSPACE_ANIMATION_SIGNALS);
+            this._options.signals.connect(actor, "transition-stopped::y", checkAfterSignal, WORKSPACE_ANIMATION_SIGNALS);
+            this._options.signals.connect(actor, "destroy", () => {
+                actors.delete(actor);
+                checkAfterSignal();
+            }, WORKSPACE_ANIMATION_SIGNALS);
+        }
+        checkAfterSignal();
+    }
+
+    private _stopWatchingWorkspaceAnimation(): void {
+        const watch = this._workspaceAnimation;
+        if (!watch)
+            return;
+        this._workspaceAnimation = null;
+        if (watch.idle)
+            try { Mainloop.source_remove(watch.idle); } catch (e) { }
+        this._options.signals.disconnectGroup(WORKSPACE_ANIMATION_SIGNALS);
+    }
+
+    scheduleWorkspaceSync(delay?: number): void {
+        if (!this._options.isEnabled() || this._workspaceSwitching)
+            return;
+        this.cancelWorkspaceSync();
+        this._options.ownership.acquire("workspace-settle");
+        const wait = Math.max(16, Number(delay) || WORKSPACE_SETTLE_DELAY_MS);
+        const id = Mainloop.timeout_add(wait, () => {
+            if (this._workspaceSettleId !== id) return false;
+            this._workspaceSettleId = 0;
+            this._options.ownership.release("workspace-settle");
+            if (!this._options.isEnabled())
+                return false;
+            this.reconcileAfterOwnership("workspace");
+            return false;
+        });
+        this._workspaceSettleId = id;
+    }
+
+    cancelWorkspaceSync(): void {
+        if (this._workspaceSettleId) {
+            try { Mainloop.source_remove(this._workspaceSettleId); } catch (e) { }
+            this._workspaceSettleId = 0;
+        }
+        this._options.ownership.release("workspace-settle");
+    }
+
+    cancelWorkspaceCompletionLatch(): void {
+        this._workspaceCompletionLatched = false;
+        if (!this._workspaceCompletionLatchId)
+            return;
+        try { Mainloop.source_remove(this._workspaceCompletionLatchId); } catch (e) { }
+        this._workspaceCompletionLatchId = 0;
+    }
+
+    beginShellTransition(source: string, deferOverviewStyle = false): void {
+        if (!this._options.isEnabled())
+            return;
+        if (source === "overview") {
+            this._cancelOverviewStyleSync();
+            this._overviewStyleDeferred = deferOverviewStyle;
+            this._overviewExitSynced = false;
+        }
+        this._shellTransitionSources.add(source);
+        this._options.ownership.acquire(`shell:${source}`);
+        this._options.ownership.release(`shell:${source}:hiding`);
+        this.cancelShellSettledSync();
+        this._options.updateScheduler.cancel();
+    }
+
+    markShellTransitionHiding(source: string): void {
+        if (!this._options.isEnabled())
+            return;
+        this._shellTransitionSources.add(source);
+        if (source === "overview") {
+            this._cancelOverviewStyleSync();
+            this._options.ownership.acquire("shell:overview:hiding");
+            // The desktop geometry is restored here, so restore the desktop
+            // style in the same pass. Cinnamon's St keeps a theme node's
+            // rendered background/box-shadow only for its last size: painting
+            // the Overview node at the desktop size (either because the style
+            // lagged behind the geometry until `hidden`, or through a CSS
+            // transition that redraws the old node at the new allocation)
+            // re-blurs its shadow on the CPU at both ends of every Overview
+            // cycle. Skip the transition for this one write; the next regular
+            // style pass restores the configured duration without a repaint.
+            this._styleTransitionSuppressed = true;
+            const passes = this._options.metrics.syncPasses;
+            try { this.syncShellView(); }
+            finally { this._styleTransitionSuppressed = false; }
+            // A deferred pass (pointer busy, another native owner) applied
+            // nothing; `hidden` must then restore the desktop itself.
+            this._overviewExitSynced = Number(this._options.metrics.syncPasses) > Number(passes);
+        }
+    }
+
+    settleOverviewStyle(): void {
+        if (!this._overviewStyleDeferred || this._overviewStyleSettleId ||
+            this._options.ownership.nativeReasons.includes("shell:overview:hiding"))
+            return;
+        // Keep the style pass out of the first frames that reveal Overview controls.
+        const id = Mainloop.timeout_add(OVERVIEW_STYLE_SETTLE_DELAY_MS, () => {
+            if (this._overviewStyleSettleId !== id)
+                return false;
+            this._overviewStyleSettleId = 0;
+            this._overviewStyleDeferred = false;
+            if (!this._options.isEnabled())
+                return false;
+            this.syncShellView(SchedulerModule.DIRTY_STYLE);
+            return false;
+        });
+        this._overviewStyleSettleId = id;
+    }
+
+    private _cancelOverviewStyleSync(): void {
+        if (this._overviewStyleSettleId)
+            try { Mainloop.source_remove(this._overviewStyleSettleId); } catch (e) { }
+        this._overviewStyleSettleId = 0;
+        this._overviewStyleDeferred = false;
+    }
+
+    completeShellTransition(source: string): void {
+        if (!this._options.isEnabled())
+            return;
+        const exitSynced = source === "overview" && this._overviewExitSynced;
+        if (source === "overview") {
+            this._cancelOverviewStyleSync();
+            this._overviewExitSynced = false;
+        }
+        this._shellTransitionSources.delete(source);
+        this._options.ownership.release(`shell:${source}`);
+        this._options.ownership.release(`shell:${source}:hiding`);
+        const settles = this._shellTransitionSources.size === 0;
+        // `hiding` already restored the desktop style and geometry, and the
+        // settled pass below is the authoritative one (Cinnamon still updates
+        // panel regions after `hidden`); it also restores the configured CSS
+        // transition and picks up anything deferred meanwhile. Repeating a full
+        // pass here cost ~20 ms in the frame that hands the desktop back.
+        if ((source === "overview" || this._shellTransitionSources.has("overview")) && !(exitSynced && settles))
+            this.syncShellView();
+        if (settles)
+            this.scheduleShellSettledSync();
+    }
+
+    scheduleShellSettledSync(delay?: number): void {
+        if (!this._options.isEnabled())
+            return;
+        this.cancelShellSettledSync();
+        this._options.ownership.acquire("shell-settle");
+        const wait = Math.max(16, Number(delay) || SHELL_SETTLE_DELAY_MS);
+        const id = Mainloop.timeout_add(wait, () => {
+            if (this._shellSettleId !== id) return false;
+            this._shellSettleId = 0;
+            this._options.ownership.release("shell-settle");
+            if (!this._options.isEnabled())
+                return false;
+            if (this._shellTransitionSources.size > 0)
+                return false;
+            this.reconcileAfterOwnership("shell");
+            return false;
+        });
+        this._shellSettleId = id;
+    }
+
+    cancelShellSettledSync(): void {
+        if (this._shellSettleId) {
+            try { Mainloop.source_remove(this._shellSettleId); } catch (e) { }
+            this._shellSettleId = 0;
+        }
+        this._options.ownership.release("shell-settle");
+    }
+
+    onPanelTopologyChanged(): void {
+        if (!this._options.isEnabled())
+            return;
+        this._options.prepareTopologyChange();
+        this._options.updateScheduler.cancel();
+        this.cancelRebuild();
+        this.cancelPanelTopologySettle();
+        this._options.ownership.acquire("panel-topology");
+
+        const id = Mainloop.timeout_add(PANEL_TOPOLOGY_SETTLE_DELAY_MS, () => {
+            if (this._panelTopologySettleId !== id) return false;
+            this._panelTopologySettleId = 0;
+            this._options.ownership.release("panel-topology");
+            if (!this._options.isEnabled())
+                return false;
+            this.scheduleRebuild("panels-enabled-settled", PANEL_TOPOLOGY_REBUILD_DELAY_MS);
+            if (this._shellTransitionSources.has("overview"))
+                this.syncShellView();
+            return false;
+        });
+        this._panelTopologySettleId = id;
+        this._options.writeDiagnostics();
+    }
+
+    cancelPanelTopologySettle(): void {
+        if (this._panelTopologySettleId) {
+            try { Mainloop.source_remove(this._panelTopologySettleId); } catch (e) { }
+            this._panelTopologySettleId = 0;
+        }
+        this._options.ownership.release("panel-topology");
+    }
+
+    scheduleRebuild(reason: string, delay?: number): void {
+        if (!this._options.isEnabled())
+            return;
+        const deferForOwnership = (): void => {
+            this._deferredRebuildReason = String(reason || "native-ownership");
+            this._options.metrics.ownershipDeferrals++;
+            this._options.updateScheduler.markGlobal(SchedulerModule.DIRTY_ALL);
+            this._options.invalidateWindowSnapshot();
+            this._options.writeDiagnostics();
+        };
+        if (this._options.ownership.isCinnamonOwned()) {
+            deferForOwnership();
+            return;
+        }
+
+        this.cancelRebuild();
+        const wait = Math.max(50, Number(delay) || REBUILD_DELAY_MS);
+        const id = Mainloop.timeout_add(wait, () => {
+            if (this._rebuildId !== id) return false;
+            this._rebuildId = 0;
+            if (!this._options.isEnabled())
+                return false;
+            if (this._options.ownership.isCinnamonOwned()) {
+                deferForOwnership();
+                return false;
+            }
+            try {
+                this._options.performRebuild(String(reason || "rebuild"));
+            } catch (e) {
+                this._options.onError(`delayed rebuild failed (${reason}): ${String(e)}`);
+            }
+            return false;
+        });
+        this._rebuildId = id;
+    }
+
+    cancelRebuild(): void {
+        if (!this._rebuildId)
+            return;
+        try { Mainloop.source_remove(this._rebuildId); } catch (e) { }
+        this._rebuildId = 0;
+    }
+
+    snapshot(): AP.NativeInteractionSnapshot {
+        return {
+            pendingProfileSettle: this._profileSettleId !== 0,
+            pendingRebuild: this._rebuildId !== 0,
+            deferredRebuildReason: this._deferredRebuildReason,
+            workspaceSwitching: this._workspaceSwitching,
+            pendingWorkspaceSettle: this._workspaceSettleId !== 0,
+            pendingWorkspaceUpdate: this._workspaceSwitching || this._workspaceSettleId !== 0,
+            workspaceCompletionLatched: this._workspaceCompletionLatched,
+            shellTransitionActive: this._shellTransitionSources.size > 0,
+            shellTransitionSources: Array.from(this._shellTransitionSources),
+            pendingShellSettle: this._shellSettleId !== 0,
+            pendingShellUpdate: this._shellTransitionSources.size > 0 || this._shellSettleId !== 0,
+            pendingPanelTopologyUpdate: this._panelTopologySettleId !== 0,
+            panelEditModeActive: this._panelEditModeActive,
+            panelEditPreviewSync: this._panelEditPreviewSync
+        };
+    }
+}
+
+var api = { NativeInteractionCoordinator };
+if (typeof module !== "undefined")
+    module.exports = api;

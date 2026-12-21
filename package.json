@@ -1,0 +1,34 @@
+{
+  "name": "adaptive-panel",
+  "version": "3.6.0",
+  "private": true,
+  "description": "Adaptive Panel 3.6.0: Linux Mint 27 / Cinnamon 6.8 support and stable fit-to-content docks.",
+  "license": "GPL-3.0-or-later",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "audit": "node tools/audit.cjs",
+    "typecheck": "node tools/typecheck.cjs",
+    "build": "node tools/build.cjs",
+    "test": "npm run audit && npm run build && node tests/test-panel-ownership.cjs && node tests/test-geometry-engine.cjs && node tests/test-diagnostics-writer.cjs && node tests/test-panel-geometry-guard.cjs && node tests/test-native-panel-height.cjs && node tests/test-native-autohide-bindings.cjs && node tests/test-dock-stability.cjs && node tests/test-item-lifecycle.cjs && node tests/test-cornerbar-lifecycle.cjs && node tests/test-window-lifecycle.cjs && node tests/test-panel-context-lifecycle.cjs && node tests/test-native-settings.cjs && node tests/test-phase3-profiles.cjs && node tests/test-phase3-topology.cjs && node tests/test-phase3-workspaces.cjs && node tests/test-phase4-geometry.cjs && node tests/test-phase4-indicators.cjs && node tests/test-phase4-backgrounds.cjs && node tests/test-lifecycle-callbacks.cjs && node tests/test-lifecycle-windows.cjs && node tests/test-lifecycle-panels.cjs && node tests/test-lifecycle-style.cjs && node tests/test-lifecycle-controller.cjs && node tests/test-extension.js && npm run test:performance && npm run test:render && npm run test:settings-ui && npm run test:i18n && node tests/test-parity.cjs && node tests/test-type-contracts.cjs && node tests/test-loader.cjs && npm run test:release-engineering",
+    "test:render": "node tests/test-cornerbar-render.cjs && node tests/test-item-background-render.cjs",
+    "test:shader": "python3 tests/test-shader.py",
+    "test:stress": "AP_TEST_FILTER=seeded AP_STRESS_ROUNDS=48 AP_STRESS_STEPS=240 node tests/test-extension.js",
+    "test:session": "/usr/bin/python3 tools/test-session.py",
+    "package": "npm test && npm run package:artifacts && npm run check:artifacts",
+    "clean": "node tools/clean.cjs",
+    "test:settings-ui": "python3 -m py_compile resources/settingsPage.py resources/xappSettingsCompat.py && node tests/test-settings-ui.cjs && python3 tests/test-phase3-profiles.py && python3 tests/test-presets.py && python3 tests/test-settings-persistence.py && python3 tests/test-radius-ui.py && python3 tests/test-zone-icon-sizes.py && python3 tests/test-ux-header.py && python3 tests/test-ux-feedback.py",
+    "test:i18n": "python3 tools/i18n.py check && python3 tests/test-i18n.py",
+    "test:spice": "python3 tools/package-spice.py && python3 tests/test-spice-package.py",
+    "check:release": "python3 tools/release_check.py source",
+    "check:artifacts": "python3 tools/release_check.py artifacts",
+    "package:artifacts": "python3 tools/package.py && python3 tools/package-spice.py && python3 tests/test-spice-package.py",
+    "ci": "npm run check:release && npm test && npm run test:shader && npm run package:artifacts && npm run check:artifacts && python3 tests/test-install.py && python3 -m py_compile tools/test-session.py",
+    "test:release-engineering": "python3 tests/test-release-engineering.py",
+    "test:performance": "node tests/test-performance-style.cjs && node tests/test-performance-pipeline.cjs"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3"
+  }
+}

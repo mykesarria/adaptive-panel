@@ -1,0 +1,11 @@
+{
+  "uuid": "adaptive-panel@mykesarria",
+  "name": "Adaptive Panel",
+  "description": "Adaptive Cinnamon panels with per-panel profiles, native context-menu shortcuts, XApp-compatible settings and an event-driven runtime.",
+  "version": "3.6.0",
+  "url": "https://github.com/mykesarria/adaptive-panel",
+  "cinnamon-version": [
+    "6.6",
+    "6.8"
+  ]
+}

@@ -1,0 +1,62 @@
+# Adaptive Panel 3.6.0
+
+Adaptive Panel is an event-driven Cinnamon extension for per-panel opacity, geometry, floating offsets, rounded styling and adaptive behavior, while preserving native-interaction ownership.
+
+## 3.6.0 — Linux Mint 27 and stable docks
+
+- **Linux Mint 27 / Cinnamon 6.8:** validated on Wayland on real hardware running Cinnamon 6.8.7. Coverage includes profiles, panel editing, new applets, Overview and Expo, touchpad gestures, auto-hide and intellihide, maximized and fullscreen windows, position and height changes, persistence and installation. Fit to content now counts the panel border, which Cinnamon 6.8.5+ takes out of the applet area.
+- **Fit to content is now stable.** It is the mode for a centered, content-sized dock-style panel. It was checked frame by frame: the length follows applets that are added, removed or change width within 3 frames, without the panel moving, including with auto-hide and intellihide. An empty dock stays visible as a clickable square and grows into a drop target in panel edit mode.
+- **Lighter on low-end PCs:** dragging or resizing a window no longer runs a panel sync on every frame; the panel is only re-evaluated when the window starts or stops touching it. On an i3-7100U the extension's extra CPU while dragging fell from about 10 to under 2 points of one core.
+- The installer and diagnostic no longer tell users to restart Cinnamon, which ends the session on Wayland.
+
+See `CHANGELOG.md` and `docs/audits/AUDITORIA-MINT-27-WAYLAND-6.8.7.md`.
+
+## Window indicators
+
+Each panel profile can opt into custom indicators for Cinnamon's Window List and Grouped Window List from the **Style** tab. The option is disabled by default, leaving the Cinnamon theme untouched. When enabled, focused and open-only windows have independent styles, colors and opacity; either color can be custom or derived from the application icon. Thickness, length and seven styles are available: Dots, Squares, Dashes, Segmented, Solid, Ciliora and Metro. Vertical panels are supported, and grouped applications display up to four window markers.
+
+## Platform status
+
+- Cinnamon 6.6.x / X11: validated.
+- Cinnamon 6.6.9 / Wayland: experimentally validated; Wayland remains experimental in Adaptive Panel while Cinnamon/Muffin upstream is still evolving.
+- Linux Mint 27 beta / Cinnamon 6.8.7 / Wayland: validated on real hardware; still experimental like all Wayland support, per the rule above.
+- Linux Mint 27 / X11: not yet validated on real hardware (only a nested-X11 rendering smoke test on Cinnamon 6.8.4).
+- Window Corners: opt-in/experimental on X11 and Wayland.
+
+The public UUID is `adaptive-panel@mykesarria`. Source repository: `https://github.com/mykesarria/adaptive-panel`.
+
+License: GPL-3.0-or-later. English is the source language; gettext catalogs currently include Brazilian Portuguese and Spanish.
+
+### Background rounding
+
+In **Style → Item backgrounds**, **Application background radius** rounds the
+whole application button/hover, independently of custom indicators. **Panel item
+background radius** controls menu, calendar, applet and tray button backgrounds.
+The application slider follows the selected panel’s effective maximum radius
+(half the common diameter that fits every application button); saved values above this limit
+are preserved until edited. The item slider ranges from 0 to 64 px. Zero keeps the theme radius when custom indicators are
+disabled. Application backgrounds progressively shorten their longer dimension,
+reaching an exact circle around the original icon. Native icon size, scale, pivot, allocation and click areas are preserved. Background
+centres include nested icon containers, and their diameter does not shrink when
+the icon centre is offset. Canvas follows the final background allocation, independently of the button
+size requested before theme margins are applied, so the circle and its centre
+remain correct after layout and animation. The background follows the
+icon throughout hover animations and the return, including neighbouring icons in
+Ripple/Plank and zero-radius backgrounds. Only the background is clipped in Cairo to the
+complete panel contour during animation, preserving the indicator/app colour; the icon remains free to move outside.
+Applet/tray backgrounds retain their full native width and height, rounding only
+the corners, including wide calendar/text applets.
+**Corners → Corner radius** controls the panel's outer contour separately; content
+near its corners is clipped to that contour without changing the item radius.
+
+RC interaction fixes keep left/middle clicks free from synchronous panel geometry
+repair, exclude hover/indicator decorations from native picking and DND, and apply
+radius-only customisation to newly added items. Native-height overrides require a
+saved restore baseline, and popup anchoring tolerates monitor removal. See docs/TESTES.md
+for the remaining real-session release checks; automated tests are not Stable sign-off.
+
+Imported preferences keep the destination's native-height restoration references.
+Those local references are omitted from exported preferences. With explicit overlap
+control enabled and windows behind the panel disallowed, the visible panel band
+remains reserved while the panel hides; native auto-hide without that override
+keeps Cinnamon's own workarea policy.

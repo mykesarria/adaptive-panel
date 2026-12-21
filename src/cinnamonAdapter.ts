@@ -1,0 +1,671 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+const Main = imports.ui.main;
+const Cinnamon = imports.gi.Cinnamon;
+const { Clutter, GObject } = imports.gi;
+
+// Muffin 6.8 removed allocation-changed and the flags parameter of Actor.allocate().
+const actorAllocationSignal = GObject?.signal_lookup && Clutter.Actor &&
+    !GObject.signal_lookup("allocation-changed", Clutter.Actor.$gtype)
+    ? "notify::allocation" : "allocation-changed";
+
+function allocateActor(actor: Gjs.Actor, box: Gjs.ActorBox, flags: number): void {
+    if (actorAllocationSignal === "notify::allocation")
+        actor.allocate?.(box);
+    else
+        actor.allocate?.(box, flags);
+}
+
+function getActorHeight(actor: Gjs.Actor): number {
+    // Cinnamon 6.8's Panel is itself an actor; Panel.height is the applet zone thickness.
+    return actor.get_height?.() ?? actor.height;
+}
+
+function getActorRect(actor: Gjs.Actor): Gjs.Rect {
+    return { x: actor.x, y: actor.y, width: actor.width, height: getActorHeight(actor) };
+}
+
+function setActorHeight(actor: Gjs.Actor, height: number): void {
+    if (actor.set_height)
+        actor.set_height(height);
+    else
+        actor.height = height;
+}
+
+/*
+ * Cinnamon compatibility boundary.
+ *
+ * Stable/low-risk inputs are preferred whenever Cinnamon already exposes the
+ * same state through GSettings or public GObject/actor APIs.  The remaining
+ * underscore-prefixed accesses are intentionally limited to capabilities that
+ * have no equivalent public surface in Cinnamon 6.6 (panel zones/corners,
+ * context-menu/physical hide state and LayoutManager chrome parameter updates).
+ */
+
+let panelStrutCache = new WeakMap<Gjs.Actor, boolean>();
+
+function setActorHiddenFromPick(actor: Gjs.Actor, hidden: boolean): boolean {
+    try {
+        if (typeof Cinnamon.util_set_hidden_from_pick !== "function")
+            return false;
+        Cinnamon.util_set_hidden_from_pick(actor, !!hidden);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function getPanels(): Gjs.Panel[] {
+    try {
+        // Main.getPanels() is explicitly kept by Cinnamon for xlet
+        // compatibility.  Avoid panelManager/Main.panel fallback internals.
+        return Main.getPanels().filter(panel => !!panel);
+    } catch (e) {
+        return [];
+    }
+}
+
+function getPanelZones(panel: Gjs.Panel): AP.PanelZones {
+    let start: Gjs.Actor | null = null;
+    let center: Gjs.Actor | null = null;
+    let end: Gjs.Actor | null = null;
+    try { start = panel._leftBox || null; } catch (e) { start = null; }
+    try { center = panel._centerBox || null; } catch (e) { center = null; }
+    try { end = panel._rightBox || null; } catch (e) { end = null; }
+    return { start, center, end };
+}
+
+function getPanelCornerActors(panel: Gjs.Panel): Gjs.Actor[] {
+    let actors: Gjs.Actor[] = [];
+    for (let cornerName of ["_leftCorner", "_rightCorner"] as const) {
+        try {
+            let corner = panel[cornerName];
+            if (corner && corner.actor)
+                actors.push(corner.actor);
+        } catch (e) { }
+    }
+    return actors;
+}
+
+function isPanelHiddenOrDisabled(panel: Gjs.Panel): boolean {
+    try {
+        // getIsVisible() also includes a queued reveal; its animation may not have started.
+        if (panel._hidden === true || panel._disabled === true)
+            return true;
+        const actor = panel.actor;
+        if (!actor || actor.visible === false)
+            return true;
+    } catch (e) {
+        return true;
+    }
+    try {
+        // getIsVisible() is the non-private Panel visibility query in 6.6.
+        if (typeof panel.getIsVisible === "function")
+            return !panel.getIsVisible();
+    } catch (e) { }
+    return false;
+}
+
+function getPanelSetting(panel: Gjs.Panel, key: string): string | null {
+    try {
+        const prefix = `${panel.panelId}:`;
+        const entry = global.settings.get_strv(key).find(item => item.startsWith(prefix));
+        return entry ? entry.slice(prefix.length) : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function getNativeAutohideMode(panel: Gjs.Panel): string {
+    // panels-autohide is Cinnamon's canonical persisted source.  Reading it
+    // directly avoids Panel._getProperty/_autohideSettings private internals.
+    return getPanelSetting(panel, "panels-autohide") || "false";
+}
+
+function getNativePanelThickness(panel: Gjs.Panel, fallback = 40): number {
+    const safeFallback = Math.max(1, Math.round(Number(fallback) || 40));
+    const rawText = getPanelSetting(panel, "panels-height");
+    const raw = rawText === null ? NaN : Number(rawText);
+    if (!Number.isFinite(raw) || raw <= 0)
+        return safeFallback;
+    // Cinnamon 6.6 _getScaledPanelHeight() is panels-height * global.ui_scale,
+    // with values below 20 falling back to 40.  Reproduce that stable contract
+    // from GSettings rather than calling the private method.
+    const scaled = Math.round(raw * (Number(global.ui_scale) || 1));
+    return scaled < 20 ? 40 : Math.max(1, scaled);
+}
+
+function getCachedPanelGeometry(panel: Gjs.Panel, state: AP.PanelState, monitor?: Gjs.Rect): Gjs.Rect | null {
+    const context = state.lastDesiredGeometryContext;
+    const rect = state.lastDesiredGeometryRect;
+    if (!rect || !context || !state.actor)
+        return null;
+
+    // A native relayout can see the new monitor bounds before the topology signal arrives.
+    try {
+        if (panel.actor !== state.actor || state.actor.is_finalized?.() || context.panelPosition !== panel.panelPosition ||
+            context.monitorIndex !== Number(panel.monitorIndex) || context.scale !== (Number(global.ui_scale) || 1))
+            return null;
+        const current = monitor ?? global.display.get_monitor_geometry(panel.monitorIndex);
+        return current.x === context.x && current.y === context.y &&
+            current.width === context.width && current.height === context.height ? rect : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function invalidatePanelAffectsStrutsCache(panel?: Gjs.Panel | null): void {
+    if (!panel) {
+        panelStrutCache = new WeakMap<Gjs.Actor, boolean>();
+        return;
+    }
+    try {
+        if (panel.actor)
+            panelStrutCache.delete(panel.actor);
+    } catch (e) { }
+}
+
+function setPanelAffectsStruts(panel: Gjs.Panel, affects: boolean, force = false): boolean {
+    try {
+        const actor = panel.actor;
+        if (!actor)
+            return false;
+        const wanted = !!affects;
+        if (!force && panelStrutCache.get(actor) === wanted)
+            return true;
+
+        // Cinnamon has no public LayoutManager method for mutating parameters of
+        // an actor already registered as chrome.  Keep the single unavoidable
+        // private boundary here, but never inspect _trackedActors/_findActor.
+        const chrome = Main.layoutManager._chrome;
+        if (!chrome || typeof chrome.modifyActorParams !== "function")
+            return false;
+        chrome.modifyActorParams(actor, { affectsStruts: wanted });
+        panelStrutCache.set(actor, wanted);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function restoreNativeStrutPolicy(panel: Gjs.Panel): boolean {
+    // Cinnamon itself owns autohide/intellihide signal management through its
+    // changed::panels-autohide handler.  We only restore the chrome reservation
+    // bit that Adaptive Panel may have overridden; do not call the much broader
+    // private _processPanelAutoHide().
+    return setPanelAffectsStruts(panel, getNativeAutohideMode(panel) === "false", true);
+}
+
+function getPanelContextMenu(panel: Gjs.Panel): Gjs.PanelContextMenuLike | null {
+    try {
+        return panel._context_menu || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function getPanelContextMenuInsertPositionBeforeLast(menu: Gjs.PanelContextMenuLike): number | null {
+    try {
+        // addMenuItem(position) indexes PopupMenuBase._getMenuItems(), not the
+        // raw actors in menu.box. PopupSubMenuMenuItem contributes an extra
+        // submenu actor to menu.box, so counting box children can place our
+        // item *after* Cinnamon's final System Settings entry. Keep this
+        // private compatibility access isolated here and use the same item
+        // domain as PopupMenuBase.addMenuItem().
+        if (typeof menu._getMenuItems === "function") {
+            const items = menu._getMenuItems() || [];
+            return Math.max(0, items.length - 1);
+        }
+        if (typeof menu.numMenuItems === "number")
+            return Math.max(0, menu.numMenuItems - 1);
+        return null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function isPanelContextMenuOpen(panel: Gjs.Panel): boolean {
+    try {
+        // No public signal/property exposes this synchronously in Cinnamon 6.6;
+        // keep the access isolated here because it prevents a one-frame native
+        // geometry flash on right-click without interfering with left-button DND.
+        return !!(panel._context_menu && panel._context_menu.isOpen);
+    } catch (e) {
+        return false;
+    }
+}
+
+function isPanelEditMode(): boolean {
+    try {
+        if (global.settings && typeof global.settings.get_boolean === "function")
+            return !!global.settings.get_boolean("panel-edit-mode");
+    } catch (e) { }
+    return false;
+}
+
+function getPanelDndDiagnostics(panel: Gjs.Panel): AP.PanelDndDiagnostics {
+    const zones = getPanelZones(panel);
+    const globalEditMode = isPanelEditMode();
+    // Cinnamon's Panel._panelEditMode mirrors the same GSettings key. Avoid a
+    // private runtime dependency in diagnostics and report the canonical state.
+    const nativePanelEditMode = globalEditMode;
+
+    const inspectZone = (actor: Gjs.Actor | null): AP.PanelDndZoneDiagnostics => {
+        if (!actor) {
+            return {
+                present: false, width: 0, height: 0, children: 0,
+                delegatePresent: false, delegateSupportsDrop: false,
+                applets: 0, draggableEnabled: 0, draggableInhibited: 0,
+                draggableUnknown: 0
+            };
+        }
+        let children: Gjs.Actor[] = [];
+        try { children = actor.get_children(); } catch (e) { children = []; }
+        let delegatePresent = false;
+        let delegateSupportsDrop = false;
+        try {
+            // Diagnostic-only private boundary: Cinnamon exposes no public API
+            // for querying PanelZoneDNDHandler or applet Draggable state.
+            const delegate = actor._delegate;
+            delegatePresent = !!delegate;
+            if (delegate && typeof delegate === "object") {
+                const typed = delegate as Gjs.DndDelegateLike;
+                delegateSupportsDrop = typeof typed.handleDragOver === "function" && typeof typed.acceptDrop === "function";
+            }
+        } catch (e) { }
+        let applets = 0;
+        let draggableEnabled = 0;
+        let draggableInhibited = 0;
+        let draggableUnknown = 0;
+        for (const child of children) {
+            let applet: Gjs.AppletBackrefLike | null | undefined = null;
+            try { applet = child._applet; } catch (e) { applet = null; }
+            if (!applet)
+                continue;
+            applets++;
+            const draggable = applet._draggable;
+            if (!draggable || typeof draggable.inhibit !== "boolean")
+                draggableUnknown++;
+            else if (draggable.inhibit)
+                draggableInhibited++;
+            else
+                draggableEnabled++;
+        }
+        return {
+            present: true,
+            width: Math.max(0, Math.round(Number(actor.width) || 0)),
+            height: Math.max(0, Math.round(Number(actor.height) || 0)),
+            children: children.length,
+            delegatePresent,
+            delegateSupportsDrop,
+            applets,
+            draggableEnabled,
+            draggableInhibited,
+            draggableUnknown
+        };
+    };
+
+    return {
+        panelId: String(panel.panelId),
+        globalEditMode,
+        nativePanelEditMode,
+        contextMenuOpen: isPanelContextMenuOpen(panel),
+        zones: {
+            start: inspectZone(zones.start),
+            center: inspectZone(zones.center),
+            end: inspectZone(zones.end)
+        }
+    };
+}
+
+// Cinnamon centers the middle zone on the monitor and anchors popups at its edge.
+// Fit-to-content instead packs all three zones; floating popups use the panel rectangle.
+interface PanelLayoutOverride {
+    key: "_calculateBoxes" | "_calcBoxSizes";
+    original: Gjs.PanelBoxCalculator;
+    replacement: Gjs.PanelBoxCalculator;
+    wasOwn: boolean;
+    padding: number;
+}
+const panelLayouts = new Map<Gjs.Panel, PanelLayoutOverride>();
+const panelGeometryWrites = new Map<Gjs.Panel, { actor: Gjs.Actor; desired?: () => Gjs.Rect | null; restore: () => void }>();
+const slidingActors = new WeakSet<Gjs.Actor>();
+const floatingPanels = new Set<Gjs.Panel>();
+let restorePopupAnchors: (() => void) | null = null;
+
+function panelSlideActive(actor: Gjs.Actor, axis: "x" | "y"): boolean {
+    return slidingActors.has(actor) || !!actor.get_transition?.(axis);
+}
+
+function setPanelSlideActive(actor: Gjs.Actor, active: boolean): void {
+    if (active) slidingActors.add(actor);
+    else slidingActors.delete(actor);
+}
+
+function popupPanel(source: Gjs.Actor | undefined): Gjs.Panel | null {
+    for (let actor = source, depth = 0; actor && depth < 32; actor = actor.get_parent?.() || undefined, depth++) {
+        for (const panel of floatingPanels) {
+            if (panel.actor === actor)
+                return panel;
+        }
+    }
+    return null;
+}
+
+function popupBounds(popup: Gjs.PanelPopup): { rect: Gjs.Rect; monitor: Gjs.Rect; gap: number } | null {
+    const panel = popupPanel(popup.sourceActor || popup._panelItem?.actor);
+    if (!panel?.actor)
+        return null;
+    try {
+        const rect = panelGeometryWrites.get(panel)?.desired?.() ?? getActorRect(panel.actor);
+        const monitor = global.display.get_monitor_geometry(panel.monitorIndex);
+        return { rect, monitor, gap: popup._panelItem ? 0 : Math.round(6 * (Number(global.ui_scale) || 1)) };
+    } catch (e) { return null; }
+}
+
+function anchorPopup(popup: Gjs.PanelPopup, actor: Gjs.Actor, position: [number, number]): [number, number] {
+    const bounds = popupBounds(popup);
+    if (!bounds || !actor.get_preferred_size)
+        return position;
+    const { rect, monitor, gap } = bounds;
+    const [, , width, height] = actor.get_preferred_size();
+    const source = popup.sourceActor || popup._panelItem?.actor;
+    const sourcePosition = source?.get_transformed_position?.();
+    const sourceSize = source?.get_transformed_size?.();
+    const side = popup._orientation ?? popup.orientation;
+    const sides = imports.gi.St.Side;
+    let [x, y] = position;
+    if (popup._panelItem && sourcePosition && sourceSize) {
+        if (side === sides.TOP || side === sides.BOTTOM)
+            x = sourcePosition[0] + sourceSize[0] / 2 - width / 2;
+        else
+            y = sourcePosition[1] + sourceSize[1] / 2 - height / 2;
+    }
+    if (side === sides.BOTTOM) {
+        y = rect.y - gap - height;
+        popup.sideFlipped = true;
+    } else if (side === sides.TOP) {
+        y = rect.y + rect.height + gap;
+        popup.sideFlipped = false;
+    } else if (side === sides.LEFT) {
+        x = rect.x + rect.width + gap;
+        popup.sideFlipped = false;
+    } else if (side === sides.RIGHT) {
+        x = rect.x - gap - width;
+        popup.sideFlipped = true;
+    }
+    return [Math.round(Math.max(monitor.x, Math.min(x, monitor.x + monitor.width - width))),
+        Math.round(Math.max(monitor.y, Math.min(y, monitor.y + monitor.height - height)))];
+}
+
+function installPopupAnchors(): void {
+    if (restorePopupAnchors)
+        return;
+    const menu = imports.ui.popupMenu.PopupMenu?.prototype as Gjs.PanelPopup | undefined;
+    const tooltip = imports.ui.tooltips?.PanelItemTooltip?.prototype as Gjs.PanelPopup | undefined;
+    const calculate = menu?._calculatePosition;
+    const setMaxHeight = menu?.setMaxHeight;
+    const paint = menu?.on_paint;
+    const show = tooltip?.show;
+    const pendingRepositions = new Set<number>();
+    const replacementCalculate = function(this: Gjs.PanelPopup): [number, number] {
+        const position = calculate!.call(this);
+        return this.actor ? anchorPopup(this, this.actor, position) : position;
+    };
+    const replacementSetMaxHeight = function(this: Gjs.PanelPopup): void {
+        setMaxHeight!.call(this);
+        const bounds = popupBounds(this);
+        const style = this.actor?.get_style?.();
+        if (!bounds || !style)
+            return;
+        const { rect, monitor, gap } = bounds;
+        const sides = imports.gi.St.Side;
+        const side = this._orientation;
+        const vertical = side === sides.LEFT || side === sides.RIGHT;
+        const available = side === sides.BOTTOM ? rect.y - monitor.y : side === sides.TOP ? monitor.y + monitor.height - rect.y - rect.height
+            : side === sides.RIGHT ? rect.x - monitor.x : monitor.x + monitor.width - rect.x - rect.width;
+        const limit = Math.max(1, Math.floor((available - gap) / (Number(global.ui_scale) || 1)));
+        const property = vertical ? /max-width: (\d+)px/ : /max-height: (\d+)px/;
+        const adjusted = style.replace(property, (match, size: string) => match.replace(size, String(Math.min(Number(size), limit))));
+        if (adjusted !== style)
+            this.actor?.set_style?.(adjusted);
+    };
+    const replacementPaint = function(this: Gjs.PanelPopup, actor: Gjs.Actor): void {
+        // Native popups can grow during animation while allocation-driven repositioning is paused.
+        if (this.isOpen && !this.animating && (this.paint_count ?? 0) >= 2 && popupPanel(this.sourceActor)) {
+            const id = imports.mainloop.idle_add(() => {
+                pendingRepositions.delete(id);
+                if (this.isOpen && !this.animating && !actor.is_finalized?.() && popupPanel(this.sourceActor)) {
+                    const position = this._calculatePosition?.();
+                    if (position && (actor.x !== position[0] || actor.y !== position[1]))
+                        actor.set_position(...position);
+                }
+                return false;
+            });
+            pendingRepositions.add(id);
+        }
+        paint!.call(this, actor);
+    };
+    const replacementShow = function(this: Gjs.PanelPopup): void {
+        show!.call(this);
+        if (this._tooltip?.visible && popupPanel(this._panelItem?.actor)) {
+            const [x, y] = anchorPopup(this, this._tooltip, [this._tooltip.x, this._tooltip.y]);
+            this._tooltip.set_position(x, y);
+        }
+    };
+    if (menu && calculate) menu._calculatePosition = replacementCalculate;
+    if (menu && setMaxHeight) menu.setMaxHeight = replacementSetMaxHeight;
+    if (menu && paint) menu.on_paint = replacementPaint;
+    if (tooltip && show) tooltip.show = replacementShow;
+    restorePopupAnchors = () => {
+        for (const id of pendingRepositions) imports.mainloop.source_remove(id);
+        pendingRepositions.clear();
+        if (menu?._calculatePosition === replacementCalculate) menu._calculatePosition = calculate;
+        if (menu?.setMaxHeight === replacementSetMaxHeight) menu.setMaxHeight = setMaxHeight;
+        if (menu?.on_paint === replacementPaint) menu.on_paint = paint;
+        if (tooltip?.show === replacementShow) tooltip.show = show;
+    };
+}
+
+function syncPanelGeometryWrites(panel: Gjs.Panel, desired?: () => Gjs.Rect | null): void {
+    const previous = panelGeometryWrites.get(panel);
+    if (previous && (!desired || previous.actor !== panel.actor))
+        restorePanelGeometryWrites(panel);
+    if (!desired || !panel.actor)
+        return;
+    const existing = panelGeometryWrites.get(panel);
+    if (existing) {
+        existing.desired = desired;
+        return;
+    }
+    const actor = panel.actor;
+    const size = actor.set_size, position = actor.set_position;
+    if (typeof size !== "function" || typeof position !== "function")
+        return;
+    const sizeWasOwn = Object.prototype.hasOwnProperty.call(actor, "set_size");
+    const positionWasOwn = Object.prototype.hasOwnProperty.call(actor, "set_position");
+    const record: { actor: Gjs.Actor; desired?: () => Gjs.Rect | null; restore: () => void } = { actor, desired, restore: () => {} };
+    // Amend native requests before they paint; never repair actors from allocation callbacks.
+    const replacementSize = function(this: Gjs.Actor, width: number, height: number): void {
+        const rect = this === actor && panel.actor === actor ? record.desired?.() : null;
+        const horizontal = panel.panelPosition === imports.ui.panel.PanelLoc.top || panel.panelPosition === imports.ui.panel.PanelLoc.bottom;
+        return size.call(this, rect && horizontal ? rect.width : width, rect && !horizontal ? rect.height : height);
+    };
+    const replacementPosition = function(this: Gjs.Actor, x: number, y: number): void {
+        const rect = this === actor && panel.actor === actor ? record.desired?.() : null;
+        const horizontal = panel.panelPosition === imports.ui.panel.PanelLoc.top || panel.panelPosition === imports.ui.panel.PanelLoc.bottom;
+        if (rect && slidingActors.has(actor))
+            return position.call(this, horizontal ? rect.x : actor.x, horizontal ? actor.y : rect.y);
+        // A stationary visible panel owns its margin; native hide/reveal keeps its moving axis.
+        const idleVisible = !!rect && !isPanelHiddenOrDisabled(panel) && !panelSlideActive(actor, horizontal ? "y" : "x");
+        return position.call(this, rect && (horizontal || idleVisible) ? rect.x : x, rect && (!horizontal || idleVisible) ? rect.y : y);
+    };
+    record.restore = () => {
+        if (actor.set_size === replacementSize) {
+            if (sizeWasOwn) actor.set_size = size;
+            else delete (actor as Partial<Gjs.Actor>).set_size;
+        }
+        if (actor.set_position === replacementPosition) {
+            if (positionWasOwn) actor.set_position = position;
+            else delete (actor as Partial<Gjs.Actor>).set_position;
+        }
+    };
+    panelGeometryWrites.set(panel, record);
+    actor.set_size = replacementSize;
+    actor.set_position = replacementPosition;
+}
+
+function restorePanelGeometryWrites(panel: Gjs.Panel): void {
+    const record = panelGeometryWrites.get(panel);
+    if (!record)
+        return;
+    // Later extensions may keep our wrapper in their chain after it is retired.
+    record.desired = undefined;
+    panelGeometryWrites.delete(panel);
+    record.restore();
+}
+
+function syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, desired?: () => Gjs.Rect | null): void {
+    const panels = getPanels();
+    for (const previous of floatingPanels) {
+        if (!panels.includes(previous))
+            restorePanelLayout(previous);
+    }
+    floatingPanels.add(panel);
+    installPopupAnchors();
+    syncPanelGeometryWrites(panel, desired);
+    if (!content) {
+        restoreContentLayout(panel);
+        return;
+    }
+    const existing = panelLayouts.get(panel);
+    if (existing) {
+        existing.padding = padding;
+        return;
+    }
+    const key = typeof panel._calculateBoxes === "function" ? "_calculateBoxes" : "_calcBoxSizes";
+    const original = panel[key];
+    if (typeof original !== "function")
+        return;
+    const record: PanelLayoutOverride = { key, original, padding, replacement: original, wasOwn: Object.prototype.hasOwnProperty.call(panel, key) };
+    record.replacement = (length, crossSize, vertical) => {
+        // Keep Cinnamon's edit-mode drop targets and compression/RTL behavior.
+        if (panelLayouts.get(panel) !== record || isPanelEditMode())
+            return original.call(panel, length, crossSize, vertical);
+        const zones = getPanelZones(panel);
+        const natural = (actor: Gjs.Actor | null): number => {
+            // Reuse Cinnamon's cached unconstrained request during native allocation.
+            const sizes = vertical ? actor?.get_preferred_height?.(-1) : actor?.get_preferred_width?.(-1);
+            return Math.max(0, Number(sizes?.[1]) || Number(sizes?.[0]) || 0);
+        };
+        const first = natural(zones.start), center = natural(zones.center), last = natural(zones.end);
+        if (first + center + last > length)
+            return original.call(panel, length, crossSize, vertical);
+        const inset = Math.min(Math.max(0, record.padding) * (Number(global.ui_scale) || 1), (length - first - center - last) / 2);
+        const start = Math.round(first + inset), end = Math.round(length - last - inset);
+        const rtl = imports.gi.St.TextDirection?.RTL;
+        return !vertical && rtl !== undefined && panel.actor?.get_direction?.() === rtl
+            ? [length - start, length - end] : [start, end];
+    };
+    panelLayouts.set(panel, record);
+    panel[key] = record.replacement;
+}
+
+function restoreContentLayout(panel: Gjs.Panel): void {
+    const record = panelLayouts.get(panel);
+    if (!record)
+        return;
+    if (panel[record.key] === record.replacement) {
+        if (record.wasOwn) panel[record.key] = record.original;
+        else delete panel[record.key];
+    }
+    panelLayouts.delete(panel);
+}
+
+function restorePanelLayout(panel: Gjs.Panel | string): void {
+    const targets = typeof panel === "string" ? [...floatingPanels].filter(item => String(item.panelId) === panel) : [panel];
+    for (const target of targets) {
+        restorePanelGeometryWrites(target);
+        restoreContentLayout(target);
+        floatingPanels.delete(target);
+    }
+    if (!floatingPanels.size && restorePopupAnchors) {
+        restorePopupAnchors();
+        restorePopupAnchors = null;
+    }
+}
+
+function restoreAllPanelLayouts(): void {
+    for (const target of Array.from(floatingPanels))
+        restorePanelLayout(target);
+    if (!floatingPanels.size && restorePopupAnchors) {
+        restorePopupAnchors();
+        restorePopupAnchors = null;
+    }
+}
+
+function isDragging(): boolean {
+    try {
+        return !!imports.ui.dnd.isDragging();
+    } catch (e) {
+        return true;
+    }
+}
+
+function isPointerBusy(panelOnly = false, ignorePanelMenu?: Gjs.Panel): boolean {
+    try {
+        // Preserve the press target before Cinnamon reaches its drag threshold.
+        const pointer: number[] | undefined = global.get_pointer?.();
+        const buttons = pointer?.[2] || 0;
+        if (isDragging()) return true;
+        if (!(buttons & (imports.gi.Clutter.ModifierType.BUTTON1_MASK | imports.gi.Clutter.ModifierType.BUTTON2_MASK)))
+            return false;
+        if (ignorePanelMenu) {
+            if (isPanelContextMenuOpen(ignorePanelMenu)) return false;
+            const event = Clutter.get_current_event?.();
+            const type = event?.type();
+            if ((type === Clutter.EventType?.BUTTON_PRESS || type === Clutter.EventType?.BUTTON_RELEASE) && event?.get_button() === 3)
+                return false;
+        }
+        if (!panelOnly) return true;
+        // Settings sliders outside the panel must keep their live preview.
+        return getPanels().some(panel => {
+            const actor = panel.actor;
+            return actor && pointer && pointer[0] >= actor.x && pointer[0] <= actor.x + actor.width &&
+                pointer[1] >= actor.y && pointer[1] <= actor.y + getActorHeight(actor);
+        });
+    }
+    catch (e) { return true; }
+}
+
+var api = {
+    actorAllocationSignal,
+    allocateActor,
+    getActorHeight,
+    getActorRect,
+    setActorHeight,
+    panelSlideActive,
+    setPanelSlideActive,
+    isDragging,
+    isPointerBusy,
+    syncPanelLayout,
+    restorePanelLayout,
+    restoreAllPanelLayouts,
+    setActorHiddenFromPick,
+    getPanels,
+    getPanelZones,
+    getPanelCornerActors,
+    isPanelHiddenOrDisabled,
+    getNativeAutohideMode,
+    getNativePanelThickness,
+    getCachedPanelGeometry,
+    invalidatePanelAffectsStrutsCache,
+    setPanelAffectsStruts,
+    restoreNativeStrutPolicy,
+    isPanelEditMode,
+    getPanelContextMenu,
+    getPanelContextMenuInsertPositionBeforeLast,
+    isPanelContextMenuOpen,
+    getPanelDndDiagnostics
+};
+if (typeof module !== "undefined")
+    module.exports = api;

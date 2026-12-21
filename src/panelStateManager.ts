@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/**
+ * Owns the lifecycle of runtime PanelState objects and actor generations.
+ *
+ * It deliberately does not decide profile policy, geometry or restoration of
+ * Cinnamon-owned values. The controller still orchestrates those domains; this
+ * manager keeps state generation/rebind/placement/disposal consistent.
+ */
+class PanelStateManager implements AP.PanelStateManagerInstance {
+    readonly states = new Map<string, AP.PanelState>();
+    private _options: AP.PanelStateManagerOptions;
+
+    constructor(options: AP.PanelStateManagerOptions) {
+        this._options = options;
+    }
+
+    capture(panel: Gjs.Panel): AP.PanelState | null {
+        const key = this._options.panelKey(panel);
+        let state: AP.PanelState | null | undefined = this.states.get(key);
+        if (!state) {
+            state = this._create(panel);
+            if (!state)
+                return null;
+            this.states.set(key, state);
+            this._options.watchPanelActor(panel, state);
+            return state;
+        }
+
+        if (!this._refreshActor(state, panel))
+            return null;
+        this._options.watchPanelActor(panel, state);
+        return state;
+    }
+
+    handlePlacementChange(panel: Gjs.Panel, state: AP.PanelState): boolean {
+        const position = this._options.panelPositionName(panel);
+        const monitor = Number(panel.monitorIndex);
+        const changed = state.lastPanelPosition !== position || state.lastMonitorIndex !== monitor;
+        if (!changed)
+            return false;
+
+        // A panel can retain panelId while changing side/monitor. Restore
+        // orientation-specific child styles and discard reservation geometry
+        // tied to the previous edge before the controller reapplies policy.
+        this._options.styleEngine.restoreDecorations(panel, state);
+        state.themeColor = this._options.styleEngine.readThemeColor(state.actor!, state.originalStyle);
+        this._options.strutWorkareaManager.destroyReservation(state);
+        this.invalidateDerived(state);
+        state.lastPanelPosition = position;
+        state.lastMonitorIndex = monitor;
+        return true;
+    }
+
+    prepareTopologyChange(): void {
+        // Cinnamon keeps the Panel object when a panel moves, but updatePosition()
+        // destroys/recreates orientation-specific corners and lets applets rebuild
+        // their own actor trees. A retained panel still needs its restoration
+        // records in case the extension is disabled before the rebuild.
+        for (const state of this.states.values()) {
+            this._options.cancelAutohideReconcile(state.panelId);
+            this._options.strutWorkareaManager.destroyReservation(state);
+            const panel = this._options.getCurrentPanelById(state.panelId);
+            if (!panel || panel.actor !== state.actor || state.actor?.is_finalized?.() || state.actor?.is_destroyed?.())
+                this._options.styleEngine.forgetState(state);
+            else
+                this._options.styleEngine.forgetStaleDecorations(panel, state);
+            this.invalidateDerived(state);
+            state.geometryApplied = false;
+            state.overlapApplied = false;
+            state.reservationPixels = 0;
+            state.diagnostics = null;
+        }
+    }
+
+    invalidateDerived(state: AP.PanelState): void {
+        state.lastStyle = null;
+        state.lastOpacity = null;
+        state.nativeStrutDirty = true;
+        state.nativePolicySynced = false;
+        state.lastStrutGeometry = null;
+        state.lastReservationMode = null;
+        state.lastDesiredGeometry = null;
+        state.lastDesiredGeometryRect = null;
+        state.lastDesiredGeometryContext = null;
+        state.lastAppliedGeometry = null;
+        state.lastWindowState = null;
+        state.integrityWarnings = [];
+    }
+
+    disposeWithoutPanel(state: AP.PanelState | null | undefined): void {
+        if (!state)
+            return;
+        // Only destroy resources owned by this extension. Never dereference
+        // cached Cinnamon actors after their panel generation disappeared.
+        this._options.cancelAutohideReconcile(state.panelId);
+        this._options.strutWorkareaManager.destroyReservation(state);
+        this._options.styleEngine.forgetState(state);
+        state.actor = null;
+        state.diagnostics = null;
+    }
+
+    private _create(panel: Gjs.Panel): AP.PanelState | null {
+        let actor: Gjs.StActor | null = null;
+        try { actor = panel.actor; } catch (e) { actor = null; }
+        if (!actor)
+            return null;
+
+        const originalStyle = this._options.styleEngine.readActorStyle(actor);
+        return {
+            panelId: this._options.panelKey(panel),
+            actor,
+            originalStyle,
+            themeColor: this._options.styleEngine.readThemeColor(actor, originalStyle),
+            strutActor: null,
+            lastStyle: null,
+            lastOpacity: null,
+            geometryApplied: false,
+            geometryRepairing: false,
+            fullPanelMode: false,
+            attachedToEdge: false,
+            adaptivePanelMode: "custom",
+            overlapApplied: false,
+            nativeStrutDirty: false,
+            nativePolicySynced: false,
+            edgeActorStyles: new Map(),
+            cornerActorOpacities: new Map(),
+            heightApplied: false,
+            originalHeightEntry: undefined,
+            lastStrutGeometry: null,
+            lastReservationMode: null,
+            reservationPixels: 0,
+            diagnostics: null,
+            profile: null,
+            lastProfileSignature: null,
+            lastDesiredGeometry: null,
+            lastDesiredGeometryRect: null,
+            lastDesiredGeometryContext: null,
+            lastAppliedGeometry: null,
+            lastWindowState: null,
+            integrityWarnings: [],
+            lastPanelPosition: this._options.panelPositionName(panel),
+            lastMonitorIndex: Number(panel.monitorIndex)
+        };
+    }
+
+    private _refreshActor(state: AP.PanelState, panel: Gjs.Panel): boolean {
+        let actor: Gjs.StActor | null = null;
+        try { actor = panel.actor; } catch (e) { actor = null; }
+        if (!actor)
+            return false;
+        if (state.actor === actor)
+            return true;
+
+        // The old actor may already be finalized in C. Never dereference it;
+        // only clean up Adaptive Panel-owned helpers and remembered references.
+        this._options.cancelAutohideReconcile(state.panelId);
+        this._options.strutWorkareaManager.destroyReservation(state);
+        this._options.styleEngine.forgetState(state);
+
+        state.actor = actor;
+        state.originalStyle = this._options.styleEngine.readActorStyle(actor);
+        state.themeColor = this._options.styleEngine.readThemeColor(actor, state.originalStyle);
+        this.invalidateDerived(state);
+        state.geometryApplied = false;
+        state.fullPanelMode = false;
+        state.attachedToEdge = false;
+        state.adaptivePanelMode = "custom";
+        state.overlapApplied = false;
+        state.reservationPixels = 0;
+        state.lastProfileSignature = null;
+        state.lastPanelPosition = this._options.panelPositionName(panel);
+        state.lastMonitorIndex = Number(panel.monitorIndex);
+        return true;
+    }
+}
+
+var api = { PanelStateManager };
+if (typeof module !== "undefined")
+    module.exports = api;

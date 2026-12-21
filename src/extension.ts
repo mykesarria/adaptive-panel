@@ -1,0 +1,1472 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+const Main = imports.ui.main;
+const GLib = imports.gi.GLib;
+const Gtk = imports.gi.Gtk;
+const Panel = imports.ui.panel;
+const Settings = imports.ui.settings;
+const Gio = imports.gi.Gio;
+const ByteArray = imports.byteArray;
+
+// Cinnamon 6.8 has a native xlet importer. Cinnamon 6.6 provides require instead.
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
+const PanelProfiles: AP.PanelProfilesModule = localModules?.panelProfiles.api ?? require("./panelProfiles");
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
+const Diagnostics: AP.DiagnosticsWriterModule = localModules?.diagnosticsWriter.api ?? require("./diagnosticsWriter");
+const WindowTrackerModule: AP.WindowTrackerModule = localModules?.windowTracker.api ?? require("./windowTracker");
+const GeometryEngine: AP.GeometryEngineModule = localModules?.geometryEngine.api ?? require("./geometryEngine");
+const SchedulerModule: AP.UpdateSchedulerModule = localModules?.updateScheduler.api ?? require("./updateScheduler");
+const PanelOwnershipModule: AP.PanelOwnershipModule = localModules?.panelOwnership.api ?? require("./panelOwnership");
+const StrutWorkareaModule: AP.StrutWorkareaManagerModule = localModules?.strutWorkareaManager.api ?? require("./strutWorkareaManager");
+const StyleEngineModule: AP.StyleEngineModule = localModules?.styleEngine.api ?? require("./styleEngine");
+const PanelHeightModule: AP.PanelHeightManagerModule = localModules?.panelHeightManager.api ?? require("./panelHeightManager");
+const PanelStateModule: AP.PanelStateManagerModule = localModules?.panelStateManager.api ?? require("./panelStateManager");
+const PanelGeometryModule: AP.PanelGeometryManagerModule = localModules?.panelGeometryManager.api ?? require("./panelGeometryManager");
+const PanelSyncModule: AP.PanelSyncCoordinatorModule = localModules?.panelSyncCoordinator.api ?? require("./panelSyncCoordinator");
+const NativeInteractionModule: AP.NativeInteractionCoordinatorModule = localModules?.nativeInteractionCoordinator.api ?? require("./nativeInteractionCoordinator");
+const SignalRegistryModule: AP.SignalRegistryModule = localModules?.signalRegistry.api ?? require("./signalRegistry");
+const PanelRuntimeObserverModule: AP.PanelRuntimeObserverModule = localModules?.panelRuntimeObserver.api ?? require("./panelRuntimeObserver");
+const PanelContextMenuIntegrationModule: AP.PanelContextMenuIntegrationModule = localModules?.panelContextMenuIntegration.api ?? require("./panelContextMenuIntegration");
+const NativeAutohideBridgeModule: AP.NativeAutohideBridgeModule = localModules?.nativeAutohideBridge.api ?? require("./nativeAutohideBridge");
+
+const UUID = "adaptive-panel@mykesarria";
+const DIAGNOSTICS_WRITE_DELAY_MS = 400;
+const DIAGNOSTICS_INTERFACE = `<node><interface name="org.Cinnamon.AdaptivePanel">
+    <method name="GetDiagnostics"><arg type="s" direction="out"/></method>
+    <method name="GetApplicationRadiusLimit"><arg type="s" direction="in"/><arg type="d" direction="out"/></method>
+</interface></node>`;
+
+// Incremental invalidation domains are owned by updateScheduler.ts.
+const DIRTY_GEOMETRY = SchedulerModule.DIRTY_GEOMETRY;
+const DIRTY_STYLE = SchedulerModule.DIRTY_STYLE;
+const DIRTY_WINDOWS = SchedulerModule.DIRTY_WINDOWS;
+const DIRTY_STRUT = SchedulerModule.DIRTY_STRUT;
+const DIRTY_CONTENT = SchedulerModule.DIRTY_CONTENT;
+const DIRTY_DIAGNOSTICS = SchedulerModule.DIRTY_DIAGNOSTICS;
+const DIRTY_WINDOW_CONTACT = SchedulerModule.DIRTY_WINDOW_CONTACT;
+const DIRTY_WINDOW_FOCUS = SchedulerModule.DIRTY_WINDOW_FOCUS;
+const DIRTY_CONTENT_ALLOCATION = SchedulerModule.DIRTY_CONTENT_ALLOCATION;
+const DIRTY_ALL = SchedulerModule.DIRTY_ALL;
+
+// Common invalidation bundles keep equivalent event paths aligned.
+const DIRTY_WINDOW_LAYOUT = DIRTY_WINDOWS | DIRTY_GEOMETRY | DIRTY_STYLE | DIRTY_STRUT | DIRTY_DIAGNOSTICS;
+const DIRTY_GEOMETRY_RESERVATION = DIRTY_GEOMETRY | DIRTY_WINDOWS | DIRTY_STRUT | DIRTY_DIAGNOSTICS;
+const DIRTY_WINDOW_STYLE = DIRTY_WINDOWS | DIRTY_STYLE | DIRTY_DIAGNOSTICS;
+
+let extension: AP.Controller | null = null;
+
+function clamp(value: unknown, fallback: number, min: number, max: number): number {
+    let number = Number(value);
+    if (!Number.isFinite(number))
+        number = fallback;
+    return Math.max(min, Math.min(max, number));
+}
+
+function saveSetting(settings: Gjs.ExtensionSettings | null, key: string, value: string): void {
+    if (!settings) throw new Error("settings unavailable");
+    const previous = settings.getValue?.(key);
+    try {
+        settings.setValue(key, value);
+    } catch (error) {
+        // Cinnamon changes its cache before writing; roll it back so retries write again.
+        try { if (settings.getValue?.(key) === value) settings.setValue(key, previous); } catch (e) { }
+        throw error;
+    }
+}
+
+
+function AdaptivePanel(this: AP.Controller, metadata: Gjs.Metadata) {
+    this._init(metadata);
+}
+
+AdaptivePanel.prototype = {
+    _init: function(this: AP.Controller, metadata: Gjs.Metadata): void {
+        this.metadata = metadata;
+        this._enabled = false;
+        this._syncing = false;
+        this._signalRegistry = new SignalRegistryModule.SignalRegistry();
+        this._panelContextMenuIntegration = new PanelContextMenuIntegrationModule.PanelContextMenuIntegration({
+            uuid: UUID,
+            signals: this._signalRegistry,
+            selectPanel: panelId => {
+                try {
+                    if (this.settings)
+                        this.settings.setValue("selected-panel-id", panelId);
+                } catch (e) { }
+            },
+            showProcessManager: () => this.processManagerShortcutEnabled !== false,
+            onError: message => global.logError(`[${UUID}] ${message}`)
+        });
+        this._nativeAutohideBridge = new NativeAutohideBridgeModule.NativeAutohideBridge({
+            getNativeAutohideMode: panel => CinnamonAdapter.getNativeAutohideMode(panel),
+            panelPositionName: panel => this._panelPositionName(panel),
+            prepareReveal: (panel, state) => this._panelGeometryManager.prepareReveal(panel, state),
+            onError: message => global.logError(`[${UUID}] ${message}`)
+        });
+        this._metrics = {
+            updateRequests: 0, coalescedUpdates: 0, syncPasses: 0, panelSyncs: 0,
+            windowSnapshotBuilds: 0, windowsScanned: 0, geometryWrites: 0,
+            geometryWritesAvoided: 0, styleWrites: 0, styleWritesAvoided: 0,
+            strutCreates: 0, strutUpdates: 0, strutReuses: 0, workareaUpdates: 0,
+            selfHeals: 0, fastGeometryRepairs: 0, windowContactSkips: 0, ownershipDeferrals: 0, ownershipReconciliations: 0, ownershipBoundaryRepairs: 0, invariantFailures: 0, totalSyncMs: 0, lastSyncMs: 0, worstSyncMs: 0
+        };
+        this._panelOwnership = new PanelOwnershipModule.PanelOwnership();
+        this._windowTracker = new WindowTrackerModule.WindowTracker({
+            canInferShowingDesktop: () => !this._panelOwnership.isCinnamonOwned(),
+            getActiveWorkspace: () => {
+                try {
+                    return global.workspace_manager && global.workspace_manager.get_active_workspace
+                        ? global.workspace_manager.get_active_workspace()
+                        : null;
+                } catch (e) {
+                    return null;
+                }
+            },
+            getWindowActors: () => {
+                try { return global.get_window_actors ? (global.get_window_actors() || []) : []; }
+                catch (e) { return []; }
+            },
+            connect: (object, signal, callback, group) => this._signalRegistry.connect(object, signal, callback, group),
+            disconnectGroup: group => this._signalRegistry.disconnectGroup(group),
+            onWindowChanged: (win, change) => this._queueWindowUpdate(win, change),
+            metrics: this._metrics
+        });
+        this._updateScheduler = new SchedulerModule.UpdateScheduler({
+            isEnabled: () => this._enabled,
+            isBlocked: () => this._panelOwnership.isCinnamonOwned(),
+            invalidateWindows: () => this._windowTracker.invalidateSnapshot(),
+            onSync: (globalMask, panelMasks) => this._syncAllPanels(false, globalMask, panelMasks),
+            onError: message => global.logError(`[${UUID}] ${message}`),
+            metrics: this._metrics
+        });
+        this._nativeInteractionCoordinator = new NativeInteractionModule.NativeInteractionCoordinator({
+            ownership: this._panelOwnership,
+            updateScheduler: this._updateScheduler,
+            signals: this._signalRegistry,
+            metrics: this._metrics,
+            isEnabled: () => this._enabled,
+            readPanelEditMode: () => CinnamonAdapter.isPanelEditMode(),
+            syncAll: (force, globalMask, panelMasks) => this._syncAllPanels(force, globalMask, panelMasks),
+            invalidateWindowSnapshot: () => this._windowTracker.invalidateSnapshot(),
+            watchExistingWindows: () => this._windowTracker.watchExistingWindows(),
+            prepareTopologyChange: () => this._panelStateManager.prepareTopologyChange(),
+            performRebuild: () => {
+                for (const state of this._panelStates.values())
+                    this._strutWorkareaManager.destroyReservation(state);
+                if (this._themeDirty)
+                    this._refreshNativeThemeState();
+                this._updateScheduler.clearPending();
+                this._windowTracker.invalidateSnapshot();
+                this._syncAllPanels(true);
+            },
+            writeDiagnostics: () => this._writeDiagnostics(),
+            onError: message => global.logError(`[${UUID}] ${message}`)
+        });
+        this._strutWorkareaManager = new StrutWorkareaModule.StrutWorkareaManager({
+            metrics: this._metrics,
+            onError: message => global.logError(`[${UUID}] ${message}`)
+        });
+        this._styleEngine = new StyleEngineModule.StyleEngine({
+            metrics: this._metrics,
+            requestRefresh: (panel, state) => this._panelGeometryManager.requestRefresh(panel, state),
+            onWindowItemsChanged: panelId => this._queueUpdate(DIRTY_STYLE | DIRTY_DIAGNOSTICS, panelId),
+            onError: message => global.logError(`[${UUID}] ${message}`),
+            isTransitionSuppressed: () => this._nativeInteractionCoordinator?.styleTransitionSuppressed === true
+        });
+        this._panelStateManager = new PanelStateModule.PanelStateManager({
+            getCurrentPanelById: panelId => this._getCurrentPanelById(panelId),
+            panelKey: panel => this._panelKey(panel),
+            panelPositionName: panel => this._panelPositionName(panel),
+            watchPanelActor: (panel, state) => this._panelRuntimeObserver.watchPanelActor(panel, state),
+            cancelAutohideReconcile: panelId => this._panelRuntimeObserver.cancelAutohideReconcile(panelId),
+            styleEngine: this._styleEngine,
+            strutWorkareaManager: this._strutWorkareaManager
+        });
+        // Kept as a compatibility/readability alias for existing controller
+        // loops and diagnostics; lifecycle ownership lives in PanelStateManager.
+        this._panelStates = this._panelStateManager.states;
+        this._themeDirty = false;
+        this._rounder = null;
+        this._rounderError = null;
+        let runtimeDir = null;
+        try { runtimeDir = GLib.get_user_runtime_dir(); } catch (e) { runtimeDir = null; }
+        if (!runtimeDir) {
+            try { runtimeDir = GLib.get_tmp_dir(); } catch (e) { runtimeDir = "/tmp"; }
+        }
+        this._diagnosticsPath = GLib.build_filenamev([runtimeDir, `${UUID}-state.json`]);
+        this._diagnosticsBus = null;
+
+        // The only visual behavior enabled by default.
+        this.normalOpacity = 75;
+        this.adaptiveEnabled = true;
+        this.windowOpacity = 95;
+        this.adaptiveTrigger = "touching";
+        this.touchTolerance = 2;
+        this.transitionDuration = 180;
+        this.targetMode = "main";
+        this.panelProfilesJson = "";
+        this.nativePanelHeightsJson = "{}";
+        this._profilesDoc = PanelProfiles.emptyDocument();
+        this._normalizedProfiles = new WeakMap<AP.PanelProfile, AP.PanelProfile>();
+        this._writingProfiles = false;
+        this._invalidProfiles = false;
+
+        // Optional geometry. All disabled by default.
+        this.customHeightEnabled = false;
+        this.panelHeight = 48;
+        this.customWidthEnabled = false;
+        this.widthMode = "percent";
+        this.widthPercent = 72;
+        this.widthPixels = 900;
+        this.contentPadding = 24;
+        this.alignment = "center";
+        this.sideMargin = 12;
+        this.edgeOffsetEnabled = false;
+        this.edgeMargin = 8;
+        this.adaptiveAttachEnabled = false;
+        // Independent, opt-in override. Takes precedence over edge-only mode.
+        this.adaptiveFullPanelEnabled = false;
+
+        // Optional style. All disabled by default.
+        this.useCustomColor = false;
+        this.customColor = "rgb(30,30,30)";
+        this.gradientEnabled = false;
+        this.gradientColor = "rgb(0,0,0)";
+        this.gradientDirection = "thickness";
+        this.borderEnabled = false;
+        this.borderColor = "rgb(255,255,255)";
+        this.borderOpacity = 20;
+        this.borderWidth = 1;
+        this.borderSides = "all";
+        this.roundedCornersEnabled = false;
+        this.cornerRadius = 14;
+        this.styleShadowEnabled = false;
+        this.shadowBlur = 16;
+        this.shadowOpacity = 30;
+        this.desktopAppletColor = "rgb(255,255,255)";
+        this.desktopAppletOpacity = 75;
+        this.windowIndicatorsEnabled = false;
+        this.windowIndicatorStyle = "dots";
+        this.windowIndicatorOpenStyle = "dots";
+        this.windowIndicatorFocusedColorSource = "custom";
+        this.windowIndicatorOpenColorSource = "custom";
+        this.windowIndicatorFocusedColor = "rgb(82,148,226)";
+        this.windowIndicatorOpenColor = "rgb(160,160,160)";
+        this.windowIndicatorSize = 4;
+        this.windowIndicatorLength = 70;
+        this.windowIndicatorPosition = "auto";
+        this.windowIndicatorOffset = 0;
+        this.windowIndicatorBackgroundRadius = 0;
+        this.panelItemBackgroundRadius = 0;
+        this.appIconHoverHighlightEnabled = false;
+        this.appIconHoverColor = "rgb(82,148,226)";
+        this.appIconHoverColorSource = "custom";
+        this.appIconHoverOpacity = 50;
+        this.desktopAppletHoverEnabled = false;
+        this.desktopAppletHoverColor = "rgb(82,148,226)";
+        this.desktopAppletHoverOpacity = 100;
+        this.windowIndicatorFocusedOpacity = 100;
+        this.windowIndicatorOpenOpacity = 70;
+        this.windowIndicatorFocusedBackgroundOpacity = 34;
+        this.windowIndicatorOpenBackgroundOpacity = 14;
+        this.appIconHoverAnimationEnabled = false;
+        this.appIconHoverAnimationBackgroundEnabled = false;
+        this.appIconHoverAnimationType = "simple";
+        this.appIconHoverAnimationTravel = 30;
+
+        // Optional window behavior. Disabled by default so Cinnamon keeps its policy.
+        this.overlapControlEnabled = false;
+        this.allowWindowOverlap = true;
+
+        this.windowCornersEnabled = false;
+        this.windowCornerRadius = 12;
+        this.windowCornersSkipMaximized = true;
+        this.windowCornersSkipTiled = true;
+        this.windowCornersExclude = "";
+        this.settings = null;
+        this._panelHeightManager = new PanelHeightModule.PanelHeightManager({
+            panelKey: panel => this._panelKey(panel),
+            readJournal: () => this.nativePanelHeightsJson,
+            writeJournal: raw => {
+                saveSetting(this.settings, "native-panel-heights-json", raw);
+            },
+            onError: message => global.logError(`[${UUID}] ${message}`)
+        });
+        this._panelGeometryManager = new PanelGeometryModule.PanelGeometryManager({
+            metrics: this._metrics,
+            panelHeightManager: this._panelHeightManager,
+            strutWorkareaManager: this._strutWorkareaManager,
+            getPanels: () => this._getPanels(),
+            getPanelState: panelId => this._panelStates.get(String(panelId)),
+            panelKey: panel => this._panelKey(panel),
+            panelPositionName: panel => this._panelPositionName(panel),
+            isHorizontalPanel: panel => this._isHorizontalPanel(panel),
+            isSupportedPanel: panel => this._isSupportedPanel(panel),
+            isEnabled: () => this._enabled,
+            isSyncing: () => this._syncing,
+            isPanelEditModeActive: () => this._nativeInteractionCoordinator.panelEditModeActive,
+            cancelAutohideReconcile: panelId => this._panelRuntimeObserver.cancelAutohideReconcile(panelId),
+            scheduleAutohideReconcile: panel => this._panelRuntimeObserver.scheduleAutohideReconcile(panel),
+            scheduleRebuild: (reason, delay) => this._nativeInteractionCoordinator.scheduleRebuild(reason, delay),
+            onError: message => global.logError(`[${UUID}] ${message}`)
+        });
+        this._panelRuntimeObserver = new PanelRuntimeObserverModule.PanelRuntimeObserver({
+            signals: this._signalRegistry,
+            metrics: this._metrics,
+            panelGeometryManager: this._panelGeometryManager,
+            panelKey: panel => this._panelKey(panel),
+            isEnabled: () => this._enabled,
+            isSyncing: () => this._syncing,
+            isPanelEditModeActive: () => this._nativeInteractionCoordinator.panelEditModeActive,
+            isCinnamonOwned: () => this._panelOwnership.isCinnamonOwned(),
+            queueUpdate: (mask, panelId) => this._queueUpdate(mask, panelId),
+            windowLayoutMask: DIRTY_WINDOW_LAYOUT,
+            geometryReservationMask: DIRTY_GEOMETRY_RESERVATION,
+            windowStyleMask: DIRTY_WINDOW_STYLE,
+            styleGeometryDiagnosticsMask: DIRTY_STYLE | DIRTY_GEOMETRY | DIRTY_DIAGNOSTICS,
+            contentStyleDiagnosticsMask: DIRTY_STYLE | DIRTY_DIAGNOSTICS,
+            contentAllocationMask: DIRTY_CONTENT_ALLOCATION | DIRTY_DIAGNOSTICS,
+            contentAllocationGeometryMask: DIRTY_GEOMETRY | DIRTY_STRUT,
+            getPanelState: panelId => this._panelStates.get(String(panelId)),
+            refreshContentGeometry: panelId => {
+                const reasons = this._panelOwnership.nativeReasons;
+                if (!reasons.length || reasons.some(reason => !["panel-edit", "shell:overview", "shell:expo", "shell-settle"].includes(reason))) return true;
+                if (this._syncing || CinnamonAdapter.isPointerBusy()) return false;
+                const panel = this._getPanels().find(item => this._panelKey(item) === panelId);
+                const state = this._panelStates.get(panelId);
+                const prefs = state?.profile?.values;
+                if (!panel || !state || panel.actor !== state.actor || !this._getPanelProfile(panel)?.enabled ||
+                    state.lastMonitorIndex !== Number(panel.monitorIndex) || state.lastPanelPosition !== this._panelPositionName(panel) ||
+                    !prefs?.customWidthEnabled || state.fullPanelMode) return true;
+                if (!state.geometryApplied && !CinnamonAdapter.isPanelHiddenOrDisabled(panel) && !reasons.includes("panel-edit")) {
+                    this._panelGeometryManager.prepareReveal(panel, state);
+                    this._panelGeometryManager.reassertCached(panel, state, false, true);
+                    return true;
+                }
+                if (prefs.widthMode !== "content") return true;
+                // Read fresh natural sizes without changing native zones, height or struts.
+                if (this._panelGeometryManager.sync(panel, state, prefs, false, true)) {
+                    const editingOnly = reasons.length === 1 && reasons[0] === "panel-edit";
+                    if (editingOnly || !reasons.includes("panel-edit"))
+                        this._panelGeometryManager.reassertCached(panel, state, editingOnly, true);
+                }
+                return true;
+            },
+            contentGeometryStrutDiagnosticsMask: DIRTY_CONTENT | DIRTY_GEOMETRY | DIRTY_STYLE | DIRTY_STRUT | DIRTY_DIAGNOSTICS
+        });
+        this._panelSyncCoordinator = new PanelSyncModule.PanelSyncCoordinator({
+            metrics: this._metrics,
+            panelStateManager: this._panelStateManager,
+            panelHeightManager: this._panelHeightManager,
+            styleEngine: this._styleEngine,
+            strutWorkareaManager: this._strutWorkareaManager,
+            nativeAutohideBridge: this._nativeAutohideBridge,
+            windowTracker: this._windowTracker,
+            getTargetPanels: () => this._getTargetPanels(),
+            panelKey: panel => this._panelKey(panel),
+            getCurrentPanelById: panelId => this._getCurrentPanelById(panelId),
+            disposePanelRuntime: (panelId, state, currentPanel) => {
+                this._panelRuntimeObserver.forgetPanel(panelId);
+                if (currentPanel)
+                    this._restorePanel(currentPanel, state);
+                else {
+                    this._panelHeightManager.restoreById(panelId, state);
+                    this._panelStateManager.disposeWithoutPanel(state);
+                }
+                this._nativeAutohideBridge.forget(panelId);
+                this._panelStates.delete(panelId);
+            },
+            getPanelProfile: panel => {
+                const raw = this._profilesDoc.profiles[this._panelKey(panel)];
+                if (!raw)
+                    return null;
+                const cached = this._normalizedProfiles.get(raw);
+                if (cached)
+                    return cached;
+                const normalized = this._getPanelProfile(panel);
+                if (normalized)
+                    this._normalizedProfiles.set(raw, normalized);
+                return normalized;
+            },
+            watchPanelContent: (panel, mode) => this._panelRuntimeObserver.watchPanelContent(panel, mode),
+            isPanelEditModeActive: () => this._nativeInteractionCoordinator.panelEditModeActive,
+            isPanelEditPreviewSync: () => this._nativeInteractionCoordinator.panelEditPreviewSync,
+            isOverviewActive: () => {
+                const reasons = this._panelOwnership.nativeReasons;
+                return reasons.includes("shell:overview") && !reasons.includes("shell:overview:hiding");
+            },
+            isOverviewTransitionActive: () => this._panelOwnership.nativeReasons.includes("shell:overview"),
+            isOverviewStyleDeferred: () => this._nativeInteractionCoordinator.overviewStyleDeferred,
+            scheduleGeometrySettle: panelId => this._panelRuntimeObserver.scheduleGeometrySettle(panelId),
+            panelGeometryManager: this._panelGeometryManager,
+            panelPositionName: panel => this._panelPositionName(panel),
+            isHorizontalPanel: panel => this._isHorizontalPanel(panel),
+            scheduleRebuild: (reason, delay) => this._nativeInteractionCoordinator.scheduleRebuild(reason, delay),
+            writeDiagnostics: () => this._writeDiagnostics(),
+            onError: message => global.logError(`[${UUID}] ${message}`)
+        });
+        this._initSettings();
+    },
+
+    _initSettings: function(this: AP.Controller): void {
+        if (this.settings)
+            return;
+        try {
+            this.settings = new (class extends Settings.ExtensionSettings {
+                private _etag?: string | null;
+                private _readFailed?: boolean;
+                private _schema?: Gjs.SavedSettings;
+                private _sourceContents?: string;
+
+                _loadFromFile(): Gjs.SavedSettings {
+                    this._readFailed = true;
+                    const [ok, contents, etag] = this.file.load_contents(null);
+                    if (!ok) throw new Error("Could not read settings");
+                    const raw = ByteArray.toString(contents);
+                    const data: unknown = JSON.parse(raw);
+                    if (!data || typeof data !== "object" || Array.isArray(data) ||
+                        Object.entries(data).some(([key, entry]) => key !== "__md5__" &&
+                            (!entry || typeof entry !== "object" || Array.isArray(entry))))
+                        throw new Error("Invalid settings file; original contents preserved");
+                    const schema = this._schema ||= this._loadTemplate()[1];
+                    let recognized = 0;
+                    for (const [key, entry] of Object.entries(data)) {
+                        if (key === "__md5__") continue;
+                        const value = (entry as { value?: unknown }).value;
+                        if (!Object.prototype.hasOwnProperty.call(schema, key) || value === undefined) continue;
+                        recognized++;
+                        if (!this._checkSanity(value, schema[key]))
+                            throw new Error(`Invalid setting '${key}'; original contents preserved`);
+                    }
+                    if (!recognized) throw new Error("Incomplete settings file; original contents preserved");
+                    this._etag = etag;
+                    this._sourceContents = raw;
+                    this._readFailed = false;
+                    return data as Gjs.SavedSettings;
+                }
+
+                _doInstall(template: Gjs.SavedSettings): void {
+                    if (this.file.query_exists(null))
+                        throw new Error("Refusing to replace an unreadable existing settings file");
+                    super._doInstall(template);
+                }
+
+                _checkSanity(value: unknown, spec: Gjs.SettingSpec): boolean {
+                    if (spec.type === "spinbutton" || spec.type === "scale")
+                        return typeof value === "number" && Number.isFinite(value) && value >= spec.min! && value <= spec.max!;
+                    if (spec.type === "switch" || spec.type === "checkbox") return typeof value === "boolean";
+                    if (spec.type === "combobox" || spec.type === "radiogroup") return Object.values(spec.options || {}).includes(value);
+                    if (["entry", "textview", "colorchooser"].includes(spec.type)) return typeof value === "string";
+                    return super._checkSanity(value, spec);
+                }
+
+                _setValue(value: unknown, key: string): void {
+                    const base = this.settingsData[key]?.value;
+                    // Deliver external changes before committing a write from this runtime.
+                    this._checkSettings();
+                    if (this._readFailed) throw new Error("Settings read failed; write cancelled");
+                    const previous = this.settingsData[key].value;
+                    if (key === "panel-profiles-json") {
+                        if (typeof value !== "string") throw new Error("Invalid panel profiles document");
+                        value = PanelProfiles.mergeProfileChanges(base === undefined ? "" : base, value, previous === undefined ? "" : previous);
+                    }
+                    if (!Object.prototype.hasOwnProperty.call(this.settingsData, key) ||
+                        !this._schema || !Object.prototype.hasOwnProperty.call(this._schema, key) ||
+                        !this._checkSanity(value, this._schema[key]))
+                        throw new Error(`Invalid setting '${key}'; write cancelled`);
+                    try { super._setValue(value, key); }
+                    catch (error) { this.settingsData[key].value = previous; throw error; }
+                }
+
+                _saveToFile(): void {
+                    // Some local filesystems reuse an etag across rapid replacements.
+                    if (this._sourceContents !== undefined) {
+                        const [ok, current] = this.file.load_contents(null);
+                        if (!ok || ByteArray.toString(current) !== this._sourceContents)
+                            throw new Error("Settings changed before commit; write cancelled");
+                    } else if (this.file.query_exists(null)) {
+                        throw new Error("Settings appeared before installation; write cancelled");
+                    }
+                    const raw = JSON.stringify(this.settingsData, null, 4);
+                    const [ok, etag] = this.file.replace_contents(ByteArray.fromString(raw),
+                        this._etag ?? null, false, Gio.FileCreateFlags.NONE, null);
+                    if (!ok) throw new Error("Could not save settings");
+                    this._etag = etag;
+                    this._sourceContents = raw;
+                }
+            })(this, this.metadata.uuid);
+            if (this.settings.isReady === false) {
+                this.settings = null;
+                throw new Error("Settings unavailable; existing file preserved");
+            }
+
+            this.settings.bind("normal-opacity", "normalOpacity", () => this._onLegacyPanelSettingChanged("normalOpacity"));
+            this.settings.bind("adaptive-enabled", "adaptiveEnabled", () => this._onLegacyPanelSettingChanged("adaptiveEnabled"));
+            this.settings.bind("window-opacity", "windowOpacity", () => this._onLegacyPanelSettingChanged("windowOpacity"));
+            this.settings.bind("adaptive-trigger", "adaptiveTrigger", () => this._onLegacyPanelSettingChanged("adaptiveTrigger"));
+            this.settings.bind("touch-tolerance", "touchTolerance", () => this._onLegacyPanelSettingChanged("touchTolerance"));
+            this.settings.bind("transition-duration", "transitionDuration", () => this._onLegacyPanelSettingChanged("transitionDuration"));
+            this.settings.bind("target-mode", "targetMode", () => this._onLegacyPanelSettingChanged());
+            this.settings.bind("process-manager-shortcut-enabled", "processManagerShortcutEnabled", this._onPanelMenuSettingsChanged.bind(this));
+            this.settings.bind("panel-profiles-json", "panelProfilesJson", this._onProfilesChanged.bind(this));
+            this.settings.bind("native-panel-heights-json", "nativePanelHeightsJson", () => { });
+
+            this.settings.bind("custom-height-enabled", "customHeightEnabled", () => this._onLegacyPanelSettingChanged("customHeightEnabled"));
+            this.settings.bind("panel-height", "panelHeight", () => this._onLegacyPanelSettingChanged("panelHeight"));
+            this.settings.bind("custom-width-enabled", "customWidthEnabled", () => this._onLegacyPanelSettingChanged("customWidthEnabled"));
+            this.settings.bind("width-mode", "widthMode", () => this._onLegacyPanelSettingChanged("widthMode"));
+            this.settings.bind("width-percent", "widthPercent", () => this._onLegacyPanelSettingChanged("widthPercent"));
+            this.settings.bind("width-pixels", "widthPixels", () => this._onLegacyPanelSettingChanged("widthPixels"));
+            this.settings.bind("content-padding", "contentPadding", () => this._onLegacyPanelSettingChanged("contentPadding"));
+            this.settings.bind("alignment", "alignment", () => this._onLegacyPanelSettingChanged("alignment"));
+            this.settings.bind("side-margin", "sideMargin", () => this._onLegacyPanelSettingChanged("sideMargin"));
+            this.settings.bind("edge-offset-enabled", "edgeOffsetEnabled", () => this._onLegacyPanelSettingChanged("edgeOffsetEnabled"));
+            this.settings.bind("edge-margin", "edgeMargin", () => this._onLegacyPanelSettingChanged("edgeMargin"));
+            this.settings.bind("adaptive-attach-enabled", "adaptiveAttachEnabled", () => this._onLegacyPanelSettingChanged("adaptiveAttachEnabled"));
+            this.settings.bind("adaptive-full-panel-enabled", "adaptiveFullPanelEnabled", () => this._onLegacyPanelSettingChanged("adaptiveFullPanelEnabled"));
+            this.settings.bind("window-corners-enabled", "windowCornersEnabled", this._onSettingsChanged.bind(this));
+            this.settings.bind("window-corner-radius", "windowCornerRadius", this._onSettingsChanged.bind(this));
+            this.settings.bind("window-corners-skip-maximized", "windowCornersSkipMaximized", this._onSettingsChanged.bind(this));
+            this.settings.bind("window-corners-skip-tiled", "windowCornersSkipTiled", this._onSettingsChanged.bind(this));
+            this.settings.bind("window-corners-exclude", "windowCornersExclude", this._onSettingsChanged.bind(this));
+
+            this.settings.bind("use-custom-color", "useCustomColor", () => this._onLegacyPanelSettingChanged("useCustomColor"));
+            this.settings.bind("custom-color", "customColor", () => this._onLegacyPanelSettingChanged("customColor"));
+            this.settings.bind("gradient-enabled", "gradientEnabled", () => this._onLegacyPanelSettingChanged("gradientEnabled"));
+            this.settings.bind("gradient-color", "gradientColor", () => this._onLegacyPanelSettingChanged("gradientColor"));
+            this.settings.bind("gradient-direction", "gradientDirection", () => this._onLegacyPanelSettingChanged("gradientDirection"));
+            this.settings.bind("border-enabled", "borderEnabled", () => this._onLegacyPanelSettingChanged("borderEnabled"));
+            this.settings.bind("border-color", "borderColor", () => this._onLegacyPanelSettingChanged("borderColor"));
+            this.settings.bind("border-opacity", "borderOpacity", () => this._onLegacyPanelSettingChanged("borderOpacity"));
+            this.settings.bind("border-width", "borderWidth", () => this._onLegacyPanelSettingChanged("borderWidth"));
+            this.settings.bind("border-sides", "borderSides", () => this._onLegacyPanelSettingChanged("borderSides"));
+            this.settings.bind("rounded-corners-enabled", "roundedCornersEnabled", () => this._onLegacyPanelSettingChanged("roundedCornersEnabled"));
+            this.settings.bind("corner-radius", "cornerRadius", () => this._onLegacyPanelSettingChanged("cornerRadius"));
+            this.settings.bind("style-shadow-enabled", "styleShadowEnabled", () => this._onLegacyPanelSettingChanged("styleShadowEnabled"));
+            this.settings.bind("shadow-blur", "shadowBlur", () => this._onLegacyPanelSettingChanged("shadowBlur"));
+            this.settings.bind("shadow-opacity", "shadowOpacity", () => this._onLegacyPanelSettingChanged("shadowOpacity"));
+            this.settings.bind("desktop-applet-color", "desktopAppletColor", () => this._onLegacyPanelSettingChanged("desktopAppletColor"));
+            this.settings.bind("desktop-applet-opacity", "desktopAppletOpacity", () => this._onLegacyPanelSettingChanged("desktopAppletOpacity"));
+            this.settings.bind("window-indicators-enabled", "windowIndicatorsEnabled", () => this._onLegacyPanelSettingChanged("windowIndicatorsEnabled"));
+            this.settings.bind("window-indicator-style", "windowIndicatorStyle", () => this._onLegacyPanelSettingChanged("windowIndicatorStyle"));
+            this.settings.bind("window-indicator-open-style", "windowIndicatorOpenStyle", () => this._onLegacyPanelSettingChanged("windowIndicatorOpenStyle"));
+            this.settings.bind("window-indicator-focused-color-source", "windowIndicatorFocusedColorSource", () => this._onLegacyPanelSettingChanged("windowIndicatorFocusedColorSource"));
+            this.settings.bind("window-indicator-open-color-source", "windowIndicatorOpenColorSource", () => this._onLegacyPanelSettingChanged("windowIndicatorOpenColorSource"));
+            this.settings.bind("window-indicator-focused-color", "windowIndicatorFocusedColor", () => this._onLegacyPanelSettingChanged("windowIndicatorFocusedColor"));
+            this.settings.bind("window-indicator-open-color", "windowIndicatorOpenColor", () => this._onLegacyPanelSettingChanged("windowIndicatorOpenColor"));
+            this.settings.bind("window-indicator-size", "windowIndicatorSize", () => this._onLegacyPanelSettingChanged("windowIndicatorSize"));
+            this.settings.bind("window-indicator-length", "windowIndicatorLength", () => this._onLegacyPanelSettingChanged("windowIndicatorLength"));
+            this.settings.bind("window-indicator-position", "windowIndicatorPosition", () => this._onLegacyPanelSettingChanged("windowIndicatorPosition"));
+            this.settings.bind("window-indicator-offset", "windowIndicatorOffset", () => this._onLegacyPanelSettingChanged("windowIndicatorOffset"));
+            this.settings.bind("window-indicator-background-radius", "windowIndicatorBackgroundRadius", () => this._onLegacyPanelSettingChanged("windowIndicatorBackgroundRadius"));
+            this.settings.bind("panel-item-background-radius", "panelItemBackgroundRadius", () => this._onLegacyPanelSettingChanged("panelItemBackgroundRadius"));
+            this.settings.bind("app-icon-hover-highlight-enabled", "appIconHoverHighlightEnabled", () => this._onLegacyPanelSettingChanged("appIconHoverHighlightEnabled"));
+            this.settings.bind("app-icon-hover-color", "appIconHoverColor", () => this._onLegacyPanelSettingChanged("appIconHoverColor"));
+            this.settings.bind("app-icon-hover-color-source", "appIconHoverColorSource", () => this._onLegacyPanelSettingChanged("appIconHoverColorSource"));
+            this.settings.bind("app-icon-hover-opacity", "appIconHoverOpacity", () => this._onLegacyPanelSettingChanged("appIconHoverOpacity"));
+            this.settings.bind("desktop-applet-hover-enabled", "desktopAppletHoverEnabled", () => this._onLegacyPanelSettingChanged("desktopAppletHoverEnabled"));
+            this.settings.bind("desktop-applet-hover-color", "desktopAppletHoverColor", () => this._onLegacyPanelSettingChanged("desktopAppletHoverColor"));
+            this.settings.bind("desktop-applet-hover-opacity", "desktopAppletHoverOpacity", () => this._onLegacyPanelSettingChanged("desktopAppletHoverOpacity"));
+            this.settings.bind("window-indicator-focused-opacity", "windowIndicatorFocusedOpacity", () => this._onLegacyPanelSettingChanged("windowIndicatorFocusedOpacity"));
+            this.settings.bind("window-indicator-open-opacity", "windowIndicatorOpenOpacity", () => this._onLegacyPanelSettingChanged("windowIndicatorOpenOpacity"));
+            this.settings.bind("window-indicator-focused-background-opacity", "windowIndicatorFocusedBackgroundOpacity", () => this._onLegacyPanelSettingChanged("windowIndicatorFocusedBackgroundOpacity"));
+            this.settings.bind("window-indicator-open-background-opacity", "windowIndicatorOpenBackgroundOpacity", () => this._onLegacyPanelSettingChanged("windowIndicatorOpenBackgroundOpacity"));
+            this.settings.bind("app-icon-hover-animation-enabled", "appIconHoverAnimationEnabled", () => this._onLegacyPanelSettingChanged("appIconHoverAnimationEnabled"));
+            this.settings.bind("app-icon-hover-animation-background-enabled", "appIconHoverAnimationBackgroundEnabled", () => this._onLegacyPanelSettingChanged("appIconHoverAnimationBackgroundEnabled"));
+            this.settings.bind("app-icon-hover-animation-type", "appIconHoverAnimationType", () => this._onLegacyPanelSettingChanged("appIconHoverAnimationType"));
+            this.settings.bind("app-icon-hover-animation-travel", "appIconHoverAnimationTravel", () => this._onLegacyPanelSettingChanged("appIconHoverAnimationTravel"));
+
+            this.settings.bind("overlap-control-enabled", "overlapControlEnabled", () => this._onLegacyPanelSettingChanged("overlapControlEnabled"));
+            this.settings.bind("allow-window-overlap", "allowWindowOverlap", () => this._onLegacyPanelSettingChanged("allowWindowOverlap"));
+        } catch (e) {
+            global.logError(`[${UUID}] settings initialization failed; using defaults: ${e}`);
+            try { this.settings?.finalize(); }
+            catch (cleanupError) { global.logError(`[${UUID}] settings cleanup failed: ${cleanupError}`); }
+            this.settings = null;
+        }
+    },
+
+    enable: function(this: AP.Controller): void {
+        if (this._enabled)
+            return;
+
+        this._diagnosticsWriter = new Diagnostics.DiagnosticsWriter(
+            this._diagnosticsPath,
+            DIAGNOSTICS_WRITE_DELAY_MS,
+            message => global.logError(`[${UUID}] ${message}`)
+        );
+        this._initSettings();
+        this._enabled = true;
+        this._exportDiagnostics();
+        this._nativeInteractionCoordinator.initialize();
+        const shellViews: Array<[string, (Gjs.SignalEmitter & { visible?: boolean }) | null | undefined]> = [
+            ["overview", Main.overview],
+            ["expo", Main.expo]
+        ];
+        let shellViewActive = false;
+        for (const [name, source] of shellViews) {
+            if (source?.visible) {
+                shellViewActive = true;
+                this._nativeInteractionCoordinator.beginShellTransition(name);
+            }
+        }
+        if (!shellViewActive)
+            this._windowTracker.handleShowingDesktopChanged();
+        this._ensurePanelProfiles();
+        for (const panelId of Object.keys(this._panelHeightManager.readBaselines())) {
+            const panel = this._getCurrentPanelById(panelId);
+            const profile = this._profilesDoc.profiles[panelId];
+            if (!panel || !this._isSupportedPanel(panel) || !profile?.enabled || !profile.values.customHeightEnabled)
+                this._panelHeightManager.restoreById(panelId);
+        }
+        this._syncWindowRounder();
+
+        const workspaceSource = global.workspace_manager;
+        this._signalRegistry.connect(workspaceSource, "active-workspace-changed", () => {
+            if (!this._enabled) return;
+            this._windowTracker.watchExistingWindows();
+            this._nativeInteractionCoordinator.scheduleWorkspaceSync();
+        });
+        this._signalRegistry.connect(workspaceSource, "showing-desktop-changed", () => {
+            this._windowTracker.handleShowingDesktopChanged();
+            this._queueUpdate(DIRTY_WINDOW_LAYOUT);
+        });
+        this._signalRegistry.connect(global.display, "window-created", (_display: unknown, win: unknown) => {
+            if (!this._enabled) return;
+            let window = win as Gjs.Window;
+            this._windowTracker.watchWindow(window);
+            this._queueWindowUpdate(window);
+        });
+        this._signalRegistry.connect(global.display, "window-skip-taskbar-changed", (_display: unknown, win: unknown) => {
+            if (!this._enabled) return;
+            this._queueWindowUpdate(win as Gjs.Window);
+        });
+        this._signalRegistry.connect(global.display, "restacked", () => this._queueUpdate(DIRTY_WINDOW_FOCUS | DIRTY_DIAGNOSTICS));
+        this._signalRegistry.connect(global.display, "workareas-changed", () => this._queueUpdate(DIRTY_GEOMETRY_RESERVATION));
+        this._signalRegistry.connect(global.display, "in-fullscreen-changed", () => this._queueUpdate(DIRTY_WINDOW_LAYOUT));
+        this._signalRegistry.connect(global.display, "notify::focus-window", () => this._queueUpdate(DIRTY_WINDOW_FOCUS | DIRTY_DIAGNOSTICS));
+
+        this._signalRegistry.connect(global.window_manager, "map", () => this._queueUpdate(DIRTY_WINDOW_LAYOUT));
+        this._signalRegistry.connect(global.window_manager, "destroy", () => this._queueUpdate(DIRTY_WINDOW_LAYOUT));
+        this._signalRegistry.connect(global.window_manager, "minimize", () => this._queueUpdate(DIRTY_WINDOW_LAYOUT));
+        this._signalRegistry.connect(global.window_manager, "unminimize", () => this._queueUpdate(DIRTY_WINDOW_LAYOUT));
+        this._signalRegistry.connectPreferred(global.window_manager, ["size-changed", "size-change"], (_manager: unknown, item: unknown) => {
+            const actor = item as Gjs.WindowActor | undefined;
+            const win = actor?.get_meta_window?.() ?? actor?.meta_window;
+            if (win)
+                this._queueWindowUpdate(win, "size");
+            else
+                this._queueUpdate(DIRTY_WINDOWS | DIRTY_DIAGNOSTICS);
+        });
+        this._signalRegistry.connect(global.window_manager, "switch-workspace", () => {
+            if (!this._enabled) return;
+            this._nativeInteractionCoordinator.beginWorkspaceSwitch(global.get_window_actors?.());
+        });
+        this._signalRegistry.connect(global.window_manager, "switch-workspace-complete", () => {
+            this._nativeInteractionCoordinator.completeWorkspaceSwitch();
+        });
+
+        // Cinnamon's native Scale/Overview and Expo temporarily disable all
+        // panels. Their `hidden` signal is emitted before the final chrome
+        // updateRegions() call, so geometry reconciliation must happen on a
+        // one-shot settled pass after the transition has fully unwound.
+        for (const [name, source] of shellViews) {
+            const deferOverviewStyle = () => name === "overview" && source != null &&
+                "showAppGrid" in source && typeof source.showAppGrid === "function" &&
+                imports.gi.Meta.is_wayland_compositor?.() === false;
+            this._signalRegistry.connect(source, "showing", () => {
+                this._nativeInteractionCoordinator.beginShellTransition(name, deferOverviewStyle());
+                if (name === "overview")
+                    this._nativeInteractionCoordinator.syncShellView();
+                if (this._panelOwnership.nativeReasons.some(reason => !["shell:overview", "shell:expo", "shell-settle"].includes(reason)))
+                    return;
+                // Overview replacements can map a cold dock without calling Cinnamon's native show.
+                for (const panel of this._getTargetPanels()) {
+                    const state = this._panelStates.get(this._panelKey(panel));
+                    if (!state || !(state.profile?.values.customWidthEnabled || state.profile?.values.edgeOffsetEnabled || state.fullPanelMode) ||
+                        panel.actor !== state.actor || CinnamonAdapter.isPanelHiddenOrDisabled(panel) ||
+                        state.lastMonitorIndex !== Number(panel.monitorIndex) || state.lastPanelPosition !== this._panelPositionName(panel))
+                        continue;
+                    if (!state.geometryApplied)
+                        this._panelGeometryManager.prepareReveal(panel, state);
+                    this._panelGeometryManager.reassertCached(panel, state, false, true);
+                    if (!state.geometryApplied)
+                        this._panelRuntimeObserver.scheduleContentSettle(state.panelId);
+                }
+            });
+            if (name === "overview")
+                this._signalRegistry.connect(source, "shown", () => this._nativeInteractionCoordinator.settleOverviewStyle());
+            this._signalRegistry.connect(source, "hiding", () =>
+                this._nativeInteractionCoordinator.markShellTransitionHiding(name));
+            this._signalRegistry.connect(source, "hidden", () => this._nativeInteractionCoordinator.completeShellTransition(name));
+        }
+
+        // Resolution changes can retain panel/monitor IDs; retire old geometry before pending repairs run.
+        if (!this._signalRegistry.connect(Main.layoutManager, "monitors-changed", () => this._nativeInteractionCoordinator.onPanelTopologyChanged()))
+            this._signalRegistry.connect(global.display, "monitors-changed", () => this._nativeInteractionCoordinator.onPanelTopologyChanged());
+        this._signalRegistry.connect(global.settings, "changed::panels-enabled", () => this._nativeInteractionCoordinator.onPanelTopologyChanged());
+        this._signalRegistry.connect(global.settings, "changed::panels-autohide", this._onNativeStrutSettingsChanged.bind(this));
+        this._signalRegistry.connect(global.settings, "changed::panels-height", () => {
+            // Writes performed by Adaptive Panel are already followed by the
+            // same authoritative sync pass. Rebuilding ourselves here caused a
+            // second native relayout, which was especially disruptive while
+            // Cinnamon was editing applets. External/native height changes still
+            // request a delayed rebuild.
+            if (this._panelHeightManager.writing)
+                return;
+            // Cinnamon's thickness slider and the profile edit one value.
+            this._adoptNativePanelHeights();
+            this._nativeInteractionCoordinator.scheduleRebuild("panels-height", 120);
+        });
+        this._signalRegistry.connect(global.settings, "changed::panel-edit-mode", () => {
+            this._panelRuntimeObserver.cancelGeometrySettles();
+            this._nativeInteractionCoordinator.onPanelEditModeChanged();
+        });
+        const onThemeChanged = () => {
+            if (!this._enabled) return;
+            this._themeDirty = true;
+            this._nativeInteractionCoordinator.scheduleRebuild("theme-set", 120);
+        };
+        this._signalRegistry.connect(Main.themeManager, "theme-set", onThemeChanged);
+        try { this._signalRegistry.connect(Gtk.IconTheme.get_default(), "changed", onThemeChanged); } catch (e) { }
+
+        // 2.8 is event-driven: window movement/state changes, panel allocation,
+        // native panel settings and monitor/workspace signals replace the old
+        // 180 ms periodic synchronization loop.
+        this._windowTracker.watchExistingWindows();
+        this._syncAllPanels(true);
+        global.log(`[${UUID}] enabled - Adaptive Panel ${this.metadata.version || "unknown"}`);
+    },
+
+    disable: function(this: AP.Controller): void {
+        if (!this._enabled)
+            return;
+
+        // Stop all asynchronous work first.  This is intentionally done before
+        // touching panel actors: panel/appet actors can be destroyed while
+        // Cinnamon is rebuilding the shell.
+        this._enabled = false;
+        try { this._diagnosticsBus?.unexport(); }
+        catch (error) { global.logError(`[${UUID}] could not unexport diagnostics: ${error}`); }
+        this._diagnosticsBus = null;
+        this._nativeInteractionCoordinator.cancelAll();
+        this._updateScheduler.cancel();
+        this._panelRuntimeObserver.cancelGeometrySettles();
+        this._panelRuntimeObserver.cancelAutohideReconciles();
+        this._diagnosticsWriter.cancel();
+        this._updateScheduler.clearPending();
+        this._windowTracker.invalidateSnapshot();
+        if (this._rounder) {
+            this._rounder.destroy();
+            this._rounder = null;
+        }
+        this._rounderError = null;
+
+        this._windowTracker.clear();
+        this._panelContextMenuIntegration.clear();
+        this._nativeAutohideBridge.clear();
+        this._panelRuntimeObserver.clearTracking();
+
+        this._signalRegistry.disconnectAll();
+        try {
+            this._restoreAllPanels();
+        } finally {
+            try {
+                this._diagnosticsWriter.remove();
+            } catch (e) {
+                global.logError(`[${UUID}] diagnostics cleanup failed: ${e}`);
+            }
+            if (this.settings) {
+                try { this.settings.finalize(); }
+                catch (e) { global.logError(`[${UUID}] settings finalize failed: ${e}`); }
+                this.settings = null;
+            }
+        }
+
+        global.log(`[${UUID}] disabled`);
+    },
+
+    _onSettingsChanged: function(this: AP.Controller): void {
+        if (this._enabled) {
+            this._syncWindowRounder();
+            this._syncAllPanels(true);
+        }
+    },
+
+    _onPanelMenuSettingsChanged: function(this: AP.Controller): void {
+        if (!this._enabled)
+            return;
+        this._panelContextMenuIntegration.sync(
+            this._getPanels().filter(panel => this._isSupportedPanel(panel))
+        );
+    },
+
+    _onLegacyPanelSettingChanged: function(this: AP.Controller, _key?: keyof AP.PanelProfileValues): void {
+        // Since 2.7 panel settings are stored per panel. The scalar keys are
+        // only an editor/migration bridge; the profile document is authoritative.
+        if (!this._enabled)
+            return;
+        if (!this.panelProfilesJson) {
+            this._ensurePanelProfiles();
+            this._syncAllPanels(true);
+        }
+    },
+
+    _onProfilesChanged: function(this: AP.Controller, raw?: unknown): void {
+        if (this._writingProfiles)
+            return;
+        try {
+            this._profilesDoc = PanelProfiles.parseDocument(typeof raw === "string" ? raw : this.panelProfilesJson);
+            this._invalidProfiles = false;
+        } catch (e) {
+            this._invalidProfiles = true;
+            global.logError(`[${UUID}] preserving panel profiles: ${String(e)}`);
+            return;
+        }
+        if (this._enabled) {
+            this._ensurePanelProfiles();
+            const changedPanelIds = new Set<string>();
+            for (const panelId of new Set([...Object.keys(this._profilesDoc.profiles), ...this._panelStates.keys()])) {
+                const profile = this._profilesDoc.profiles[panelId];
+                const state = this._panelStates.get(panelId);
+                if (profile?.enabled ? !state || state.lastProfileSignature !== JSON.stringify(profile.values) : !!state)
+                    changedPanelIds.add(panelId);
+            }
+            if (changedPanelIds.size === 0) {
+                this._writeDiagnostics();
+                return;
+            }
+            // Preserve the post-allocation reconciliation, limited to edited panels.
+            this._invalidateProfileApplicationState(changedPanelIds);
+            if (this._nativeInteractionCoordinator.panelEditModeActive) {
+                // Explicit live preview is already authoritative during native
+                // edit ownership. A generic settled pass would be redundant.
+                this._nativeInteractionCoordinator.syncPanelEditPreview();
+            } else {
+                this._syncAllPanels(false, 0, new Map(Array.from(changedPanelIds, id => [id, DIRTY_ALL])));
+                this._nativeInteractionCoordinator.scheduleProfileSettledSync(changedPanelIds);
+            }
+        }
+    },
+
+    _invalidateProfileApplicationState: function(this: AP.Controller, panelIds: Set<string>): void {
+        for (let state of this._panelStates.values()) {
+            if (!panelIds.has(state.panelId))
+                continue;
+            state.lastStyle = null;
+            state.lastOpacity = null;
+            state.lastProfileSignature = null;
+            state.nativePolicySynced = false;
+            state.lastStrutGeometry = null;
+            state.lastReservationMode = null;
+        }
+    },
+
+    _legacyPanelValues: function(this: AP.Controller): AP.PanelProfileValues {
+        return PanelProfiles.normalizeValues({
+            normalOpacity: this.normalOpacity, adaptiveEnabled: this.adaptiveEnabled, windowOpacity: this.windowOpacity, adaptiveTrigger: this.adaptiveTrigger,
+            touchTolerance: this.touchTolerance, transitionDuration: this.transitionDuration,
+            customHeightEnabled: this.customHeightEnabled, panelHeight: this.panelHeight,
+            customWidthEnabled: this.customWidthEnabled, widthMode: this.widthMode, widthPercent: this.widthPercent,
+            widthPixels: this.widthPixels, contentPadding: this.contentPadding, alignment: this.alignment, sideMargin: this.sideMargin,
+            edgeOffsetEnabled: this.edgeOffsetEnabled, edgeMargin: this.edgeMargin, adaptiveAttachEnabled: this.adaptiveAttachEnabled,
+            adaptiveFullPanelEnabled: this.adaptiveFullPanelEnabled, useCustomColor: this.useCustomColor, customColor: this.customColor,
+            gradientEnabled: this.gradientEnabled, gradientColor: this.gradientColor, gradientDirection: this.gradientDirection,
+            borderEnabled: this.borderEnabled, borderColor: this.borderColor, borderOpacity: this.borderOpacity,
+            borderWidth: this.borderWidth, borderSides: this.borderSides,
+            roundedCornersEnabled: this.roundedCornersEnabled, cornerRadius: this.cornerRadius, styleShadowEnabled: this.styleShadowEnabled,
+            shadowBlur: this.shadowBlur, shadowOpacity: this.shadowOpacity,
+            desktopAppletColor: this.desktopAppletColor, desktopAppletOpacity: this.desktopAppletOpacity,
+            windowIndicatorsEnabled: this.windowIndicatorsEnabled, windowIndicatorStyle: this.windowIndicatorStyle,
+            windowIndicatorOpenStyle: this.windowIndicatorOpenStyle,
+            windowIndicatorFocusedColorSource: this.windowIndicatorFocusedColorSource,
+            windowIndicatorOpenColorSource: this.windowIndicatorOpenColorSource,
+            windowIndicatorFocusedColor: this.windowIndicatorFocusedColor, windowIndicatorOpenColor: this.windowIndicatorOpenColor,
+            windowIndicatorSize: this.windowIndicatorSize, windowIndicatorLength: this.windowIndicatorLength,
+            windowIndicatorPosition: this.windowIndicatorPosition,
+            windowIndicatorOffset: this.windowIndicatorOffset,
+            windowIndicatorBackgroundRadius: this.windowIndicatorBackgroundRadius,
+            panelItemBackgroundRadius: this.panelItemBackgroundRadius,
+            appIconHoverHighlightEnabled: this.appIconHoverHighlightEnabled,
+            appIconHoverColor: this.appIconHoverColor,
+            appIconHoverColorSource: this.appIconHoverColorSource,
+            appIconHoverOpacity: this.appIconHoverOpacity,
+            desktopAppletHoverEnabled: this.desktopAppletHoverEnabled,
+            desktopAppletHoverColor: this.desktopAppletHoverColor,
+            desktopAppletHoverOpacity: this.desktopAppletHoverOpacity,
+            windowIndicatorFocusedOpacity: this.windowIndicatorFocusedOpacity, windowIndicatorOpenOpacity: this.windowIndicatorOpenOpacity,
+            windowIndicatorFocusedBackgroundOpacity: this.windowIndicatorFocusedBackgroundOpacity,
+            windowIndicatorOpenBackgroundOpacity: this.windowIndicatorOpenBackgroundOpacity,
+            appIconHoverAnimationEnabled: this.appIconHoverAnimationEnabled,
+            appIconHoverAnimationBackgroundEnabled: this.appIconHoverAnimationBackgroundEnabled,
+            appIconHoverAnimationType: this.appIconHoverAnimationType,
+            appIconHoverAnimationTravel: this.appIconHoverAnimationTravel,
+            overlapControlEnabled: this.overlapControlEnabled,
+            allowWindowOverlap: this.allowWindowOverlap
+        });
+    },
+
+    _savePanelProfiles: function(this: AP.Controller, doc: AP.PanelProfilesDocument): void {
+        if (this._invalidProfiles)
+            return;
+        let json = PanelProfiles.serializeDocument(doc);
+        if (json === this.panelProfilesJson) {
+            this._profilesDoc = doc;
+            return;
+        }
+        this._writingProfiles = true;
+        try {
+            saveSetting(this.settings, "panel-profiles-json", json);
+            this._profilesDoc = PanelProfiles.parseDocument(this.settings?.getValue?.("panel-profiles-json") ?? json);
+        } catch (e) {
+            try { this._profilesDoc = PanelProfiles.parseDocument(this.panelProfilesJson); }
+            catch { this._invalidProfiles = true; }
+            global.logError(`[${UUID}] could not save panel profiles: ${e}`);
+        } finally {
+            this._writingProfiles = false;
+        }
+    },
+
+    _mainPanelId: function(this: AP.Controller, panels: Gjs.Panel[]): string | null {
+        // Main.getPanels() is already Cinnamon's xlet-compatibility surface.
+        // Avoid the separate Main.panel singleton and use the first supported
+        // panel only for one-time legacy-profile migration.
+        return panels.length ? this._panelKey(panels[0]) : null;
+    },
+
+    _ensurePanelProfiles: function(this: AP.Controller): void {
+        if (this._invalidProfiles)
+            return;
+        let panels = this._getPanels().filter(panel => this._isSupportedPanel(panel));
+        let doc = this._profilesDoc;
+        if (Object.keys(doc.profiles).length === 0 && this.panelProfilesJson) {
+            try {
+                doc = PanelProfiles.parseDocument(this.panelProfilesJson);
+            } catch (e) {
+                this._invalidProfiles = true;
+                global.logError(`[${UUID}] preserving panel profiles: ${String(e)}`);
+                return; // Preserve both the last good profiles and the damaged file.
+            }
+        }
+        let changed = false;
+        let profileIds = Object.keys(doc.profiles);
+        let shouldMigrate = profileIds.length === 0;
+        let mainId = this._mainPanelId(panels);
+        let legacyValues: AP.PanelProfileValues | null = null;
+
+        for (let panel of panels) {
+            let id = this._panelKey(panel);
+            let existing = doc.profiles[id];
+            if (!existing) {
+                let enabled = shouldMigrate && (this.targetMode === "all" || id === mainId);
+                if (enabled && !legacyValues)
+                    legacyValues = this._legacyPanelValues();
+                doc.profiles[id] = {
+                    enabled: enabled,
+                    lastMonitor: Number(panel.monitorIndex),
+                    lastPosition: this._panelPositionName(panel),
+                    values: enabled ? PanelProfiles.cloneValues(legacyValues!) : PanelProfiles.defaultValues()
+                };
+                changed = true;
+            } else {
+                let monitor = Number(panel.monitorIndex);
+                let position: AP.PanelPosition = this._panelPositionName(panel);
+                if (existing.lastMonitor !== monitor || existing.lastPosition !== position) {
+                    existing.lastMonitor = monitor;
+                    existing.lastPosition = position;
+                    this._normalizedProfiles.delete(existing);
+                    changed = true;
+                }
+            }
+        }
+
+        this._profilesDoc = doc;
+        if (changed || (shouldMigrate && panels.length > 0) || !this.panelProfilesJson)
+            this._savePanelProfiles(doc);
+    },
+
+    _getPanelProfile: function(this: AP.Controller, panel: Gjs.Panel): AP.PanelProfile | null {
+        let profile = this._profilesDoc.profiles[this._panelKey(panel)];
+        return profile ? PanelProfiles.normalizeProfile(profile) : null;
+    },
+
+    _syncWindowRounder: function(this: AP.Controller): void {
+        if (!this.windowCornersEnabled) {
+            if (this._rounder)
+                this._rounder.destroy();
+            this._rounder = null;
+            this._rounderError = null;
+            return;
+        }
+        if (this._rounderError)
+            return; // Retry only after an explicit off/on toggle.
+        try {
+            if (!this._rounder) {
+                const Module = localModules?.windowRounder.api ?? require("./windowRounder");
+                // Rounded corners never change a panel: refresh only the
+                // (debounced) diagnostics, not a whole sync pass per frame.
+                this._rounder = new Module.WindowRounder(() => this._writeDiagnostics());
+            }
+            this._rounder.configure({
+                radius: clamp(this.windowCornerRadius, 12, 0, 48),
+                skipMaximized: !!this.windowCornersSkipMaximized,
+                skipTiled: !!this.windowCornersSkipTiled,
+                exclude: String(this.windowCornersExclude || "")
+            });
+        } catch (e) {
+            if (this._rounder) {
+                this._rounder.destroy();
+                this._rounder = null;
+            }
+            this._rounderError = String(e);
+            global.logError(`[${UUID}] experimental window corners unavailable: ${e}`);
+        }
+    },
+
+    _adoptNativePanelHeights: function(this: AP.Controller): void {
+        if (!this._enabled || this._invalidProfiles)
+            return;
+        let doc: AP.PanelProfilesDocument | null = null;
+        for (const panel of this._getTargetPanels(false)) {
+            const id = this._panelKey(panel);
+            const profile = this._profilesDoc.profiles[id];
+            if (!profile?.values.customHeightEnabled)
+                continue;
+            const thickness = this._panelHeightManager.externalThickness(panel);
+            if (thickness === null || thickness === profile.values.panelHeight)
+                continue;
+            doc ??= PanelProfiles.parseDocument(PanelProfiles.serializeDocument(this._profilesDoc));
+            doc.profiles[id].values.panelHeight = thickness;
+        }
+        if (doc)
+            this._savePanelProfiles(doc);
+    },
+
+    _onNativeStrutSettingsChanged: function(this: AP.Controller): void {
+        if (!this._enabled)
+            return;
+        this._strutWorkareaManager.invalidateNativePolicyCache();
+        for (let state of this._panelStates.values())
+            state.nativeStrutDirty = true;
+        // Panel topology did not change. Queue one post-signal-stack sync so
+        // Cinnamon can first consume its native setting change, then install/
+        // refresh the floating auto-hide bridge without requiring a shell reload.
+        this._queueUpdate(DIRTY_GEOMETRY_RESERVATION);
+    },
+
+    _queueWindowUpdate: function(this: AP.Controller, win: Gjs.Window | null | undefined, change?: "position" | "size"): void {
+        const affectedMonitors = this._windowTracker.affectedMonitors(win);
+        const previousFrame = win && this._windowTracker.getLastFrameRect(win);
+
+        const localGeometry = !!win && change !== undefined && affectedMonitors.size === 1;
+        // A plain move or resize changes nothing a panel shows unless the window
+        // starts or stops touching a panel. Dragging a window emits one signal
+        // per frame, so skip the sync pass in every other case.
+        if (win && localGeometry && this._windowContactUnchanged(win, previousFrame, change!))
+            return;
+        if (win && change !== undefined) {
+            this._windowTracker.noteGeometryChange(win, localGeometry && change === "size");
+            // Keep the last known frame current, so the next move compares
+            // against where the window really was.
+            try { this._windowTracker.getFrameRect(win); } catch (e) { }
+        }
+        let mask = localGeometry
+            ? DIRTY_WINDOW_CONTACT | DIRTY_DIAGNOSTICS
+            : change === "size" ? DIRTY_WINDOWS | DIRTY_DIAGNOSTICS : DIRTY_WINDOW_LAYOUT;
+        if (affectedMonitors.size === 0) {
+            this._queueUpdate(mask);
+            return;
+        }
+
+        const panelIds: string[] = [];
+        let currentFrame: Gjs.Rect | null | undefined;
+        for (const panel of this._getTargetPanels(false)) {
+            const panelId = this._panelKey(panel);
+            if (affectedMonitors.has(Number(panel.monitorIndex))) {
+                panelIds.push(panelId);
+                continue;
+            }
+            const state = this._panelStates.get(panelId);
+            const geometry = state?.diagnostics?.geometry;
+            if (!win || !geometry || !state.profile?.values.adaptiveEnabled)
+                continue;
+            if (currentFrame === undefined) {
+                currentFrame = null;
+                if (this._windowTracker.isRelevantWindow(win)) {
+                    try { currentFrame = this._windowTracker.getFrameRect(win); } catch (e) { }
+                }
+            }
+            const tolerance = state.profile.values.touchTolerance * (Number(global.ui_scale) || 1);
+            if ((previousFrame && GeometryEngine.rectsTouchOrOverlap(previousFrame, geometry, tolerance)) ||
+                (currentFrame && GeometryEngine.rectsTouchOrOverlap(currentFrame, geometry, tolerance)))
+                panelIds.push(panelId);
+        }
+        this._updateScheduler.queuePanels(mask, panelIds, change === undefined ? DIRTY_WINDOW_STYLE : DIRTY_DIAGNOSTICS);
+        if (this._panelOwnership.isCinnamonOwned())
+            for (const key of panelIds) this._panelRuntimeObserver.scheduleContentSettle(key);
+    },
+
+    _windowContactUnchanged: function(this: AP.Controller, win: Gjs.Window, previousFrame: Gjs.Rect | null | undefined, change: "position" | "size"): boolean {
+        if (!previousFrame || !this._enabled || this._panelOwnership.isCinnamonOwned() || this._updateScheduler.pendingIdleUpdate)
+            return false;
+        // A resize can be how a window gets maximized, and some backends publish
+        // the flags after the size signal: compare them. A plain move cannot.
+        if (change === "size" && !this._windowTracker.windowStateUnchanged(win))
+            return false;
+        const relevant = this._windowTracker.knownRelevance(win);
+        if (relevant === undefined)
+            return false;
+        let frame: Gjs.Rect;
+        try {
+            this._windowTracker.noteGeometryChange(win, false);
+            frame = this._windowTracker.getFrameRect(win);
+        } catch (e) {
+            return false;
+        }
+        // Hidden, minimized or other-workspace windows never count for contact.
+        if (!relevant) {
+            this._metrics.windowContactSkips++;
+            return true;
+        }
+        let windowMonitor = NaN;
+        try { windowMonitor = Number(win.get_monitor()); } catch (e) { return false; }
+        let focused: Gjs.Window | null | undefined;
+        const scale = Number(global.ui_scale) || 1;
+        if (this._panelStates.size === 0)
+            return false;
+        for (const state of this._panelStates.values()) {
+            const geometry = state.diagnostics?.geometry;
+            const prefs = state.profile?.values;
+            if (!geometry || !prefs || !state.lastWindowState || !state.profile?.enabled)
+                return false;
+            // The "maximized" trigger reads window flags, never the rectangle.
+            if (prefs.adaptiveTrigger === "maximized")
+                continue;
+            if (prefs.adaptiveTrigger === "focused") {
+                if (focused === undefined) {
+                    try { focused = global.display.focus_window || null; } catch (e) { focused = null; }
+                }
+                if (win !== focused)
+                    continue;
+            }
+            const tolerance = Math.max(0, Number(prefs.touchTolerance) || 0) * scale;
+            const before = GeometryEngine.rectsTouchOrOverlap(previousFrame, geometry, tolerance);
+            const after = GeometryEngine.rectsTouchOrOverlap(frame, geometry, tolerance);
+            if (before !== after)
+                return false;
+            // Across a monitor edge, contact also depends on how far the window
+            // reaches into the panel's monitor: keep the full path for that case.
+            if (after && state.diagnostics!.monitor !== windowMonitor)
+                return false;
+        }
+        this._metrics.windowContactSkips++;
+        return true;
+    },
+
+    _queueUpdate: function(this: AP.Controller, mask?: number, panelId?: string | number): void {
+        this._updateScheduler.queue(mask, panelId);
+        if (this._panelOwnership.isCinnamonOwned() && (mask === undefined || mask & (DIRTY_CONTENT | DIRTY_WINDOWS) ||
+            (mask & DIRTY_CONTENT_ALLOCATION && mask & DIRTY_GEOMETRY))) {
+            for (const key of this._panelStates.keys()) {
+                if (panelId === undefined || String(panelId) === key)
+                    this._panelRuntimeObserver.scheduleContentSettle(key);
+            }
+        }
+    },
+
+    _getPanels: function(this: AP.Controller): Gjs.Panel[] {
+        return CinnamonAdapter.getPanels();
+    },
+
+    _isHorizontalPanel: function(this: AP.Controller, panel: Gjs.Panel): boolean {
+        return !!panel && (panel.panelPosition === Panel.PanelLoc.top || panel.panelPosition === Panel.PanelLoc.bottom);
+    },
+
+    _isVerticalPanel: function(this: AP.Controller, panel: Gjs.Panel): boolean {
+        return !!panel && (panel.panelPosition === Panel.PanelLoc.left || panel.panelPosition === Panel.PanelLoc.right);
+    },
+
+    _isSupportedPanel: function(this: AP.Controller, panel: Gjs.Panel): boolean {
+        return this._isHorizontalPanel(panel) || this._isVerticalPanel(panel);
+    },
+
+    _panelPositionName: function(this: AP.Controller, panel: Gjs.Panel): AP.PanelPosition {
+        if (panel.panelPosition === Panel.PanelLoc.top) return "top";
+        if (panel.panelPosition === Panel.PanelLoc.left) return "left";
+        if (panel.panelPosition === Panel.PanelLoc.right) return "right";
+        return "bottom";
+    },
+
+    _getTargetPanels: function(this: AP.Controller, reconcile = true): Gjs.Panel[] {
+        if (reconcile)
+            this._ensurePanelProfiles();
+        return this._getPanels().filter(panel => {
+            if (!this._isSupportedPanel(panel))
+                return false;
+            const profile = this._profilesDoc.profiles[this._panelKey(panel)];
+            return !!(profile && profile.enabled);
+        });
+    },
+
+    _panelKey: function(this: AP.Controller, panel: Gjs.Panel): string {
+        try {
+            if (panel && panel.panelId !== undefined && panel.panelId !== null)
+                return String(panel.panelId);
+        } catch (e) {
+            // Fall through.
+        }
+        try {
+            return `${panel.monitorIndex}:${panel.panelPosition}`;
+        } catch (e) {
+            return "unknown";
+        }
+    },
+
+    _getCurrentPanelById: function(this: AP.Controller, panelId: string | number): Gjs.Panel | null {
+        let wanted = String(panelId);
+        for (let panel of this._getPanels()) {
+            if (this._panelKey(panel) === wanted)
+                return panel;
+        }
+        return null;
+    },
+
+    _refreshNativeThemeState: function(this: AP.Controller): void {
+        for (let state of this._panelStates.values()) {
+            let panel = this._getCurrentPanelById(state.panelId);
+            if (!panel || !state.actor)
+                continue;
+            this._styleEngine.refreshNativeTheme(panel, state);
+        }
+        this._themeDirty = false;
+    },
+
+    _syncAllPanels: function(this: AP.Controller, force: boolean, globalMask?: number, panelMasks?: Map<string, number> | null): void {
+        if (!this._enabled || this._syncing || (this._nativeInteractionCoordinator.rebuildSourceId && !this._nativeInteractionCoordinator.shellViewSync))
+            return;
+        // Desired state remains authoritative, but Cinnamon owns the panel
+        // temporarily during native interactions. Preserve requested work.
+        if (this._nativeInteractionCoordinator.deferSync(force, globalMask, panelMasks))
+            return;
+        if (globalMask === undefined && panelMasks === undefined) {
+            globalMask = DIRTY_ALL;
+            panelMasks = null;
+            this._updateScheduler.clearPending();
+        }
+        let started = 0;
+        try { started = Number(GLib.get_monotonic_time()) || 0; } catch (e) { started = 0; }
+        this._syncing = true;
+        try {
+            this._panelContextMenuIntegration.sync(this._getPanels().filter(panel => this._isSupportedPanel(panel)), !!force);
+            this._metrics.syncPasses++;
+            this._panelSyncCoordinator.syncAll(force, globalMask, panelMasks);
+        } finally {
+            this._syncing = false;
+            let ended = started;
+            try { ended = Number(GLib.get_monotonic_time()) || started; } catch (e) { }
+            const elapsed = Math.max(0, (ended - started) / 1000);
+            this._metrics.lastSyncMs = elapsed;
+            this._metrics.totalSyncMs += elapsed;
+            this._metrics.worstSyncMs = Math.max(this._metrics.worstSyncMs, elapsed);
+        }
+    },
+
+    _restorePanel: function(this: AP.Controller, panel: Gjs.Panel | null, state: AP.PanelState | null | undefined): void {
+        if (!panel || !state)
+            return;
+
+        let currentActor = null;
+        try { currentActor = panel.actor; } catch (e) { currentActor = null; }
+        let actorMatches = !!currentActor && currentActor === state.actor;
+
+        // Remove our own helper first.  It is independent from Cinnamon's panel
+        // actor and safe to destroy even if Cinnamon rebuilt the panel.
+        this._panelRuntimeObserver.cancelAutohideReconcile(state.panelId);
+        CinnamonAdapter.restorePanelLayout(panel);
+        this._nativeAutohideBridge.restore(panel);
+        this._strutWorkareaManager.destroyReservation(state);
+
+        // panels-height is a persistent Cinnamon setting; restore it whenever the
+        // panel still exists, even if its actor generation changed.
+        try { this._panelHeightManager.restore(panel, state); } catch (e) {
+            global.logError(`[${UUID}] could not restore panel height: ${e}`);
+        }
+
+        try {
+            if (actorMatches) {
+                if (state.geometryApplied || this._panelGeometryManager.needsNativeReconcile(panel, currentActor))
+                    this._panelGeometryManager.restoreNative(panel, state);
+                this._styleEngine.restorePanel(panel, state);
+            } else {
+                this._styleEngine.forgetState(state);
+            }
+        } finally {
+            this._strutWorkareaManager.restoreNative(panel, state);
+        }
+    },
+
+    _restoreAllPanels: function(this: AP.Controller): void {
+        for (let [panelId, state] of Array.from(this._panelStates.entries())) {
+            try {
+                let panel = this._getCurrentPanelById(panelId);
+                if (panel)
+                    this._restorePanel(panel, state);
+                else {
+                    this._panelRuntimeObserver.forgetPanel(panelId);
+                    this._nativeAutohideBridge.forget(panelId);
+                    this._panelHeightManager.restoreById(panelId, state);
+                    this._panelStateManager.disposeWithoutPanel(state);
+                }
+            } catch (e) {
+                global.logError(`[${UUID}] panel ${panelId} cleanup failed: ${e}`);
+            }
+        }
+        CinnamonAdapter.restoreAllPanelLayouts();
+        this._panelStates.clear();
+        // Disconnected panels and a previous crashed runtime can have no live state.
+        for (const panelId of Object.keys(this._panelHeightManager.readBaselines()))
+            this._panelHeightManager.restoreById(panelId);
+        this._strutWorkareaManager.refreshWorkarea();
+    },
+
+    _writeDiagnostics: function(this: AP.Controller): void {
+        if (!this._enabled)
+            return;
+        this._diagnosticsWriter.schedule(() => this._buildDiagnosticsJson(!this._diagnosticsBus));
+    },
+
+    _exportDiagnostics: function(this: AP.Controller): void {
+        if (!Gio.DBusExportedObject || !Gio.DBus?.session)
+            return;
+        try {
+            const endpoint = Gio.DBusExportedObject.wrapJSObject(DIAGNOSTICS_INTERFACE, {
+                GetDiagnostics: () => this._buildDiagnosticsJson() ?? "{}",
+                GetApplicationRadiusLimit: (panelId: string) => this._enabled && this._panelStates.has(panelId)
+                    ? this._styleEngine.applicationRadiusLimit(panelId) ?? 0 : 0
+            });
+            endpoint.export(Gio.DBus.session, "/org/Cinnamon/AdaptivePanel");
+            this._diagnosticsBus = endpoint;
+        } catch (error) {
+            // Keep the state file usable by the editor if export is unavailable.
+            global.logError(`[${UUID}] could not export diagnostics: ${error}`);
+        }
+    },
+
+    _buildDiagnosticsJson: function(this: AP.Controller, detailed = true): string | null {
+        if (!this._enabled)
+            return null;
+
+        let panels = [];
+        for (let state of this._panelStates.values()) {
+            if (state.diagnostics)
+                panels.push(detailed ? { ...state.diagnostics, applicationRadiusLimit: this._styleEngine.applicationRadiusLimit(state.panelId) }
+                    : state.diagnostics);
+        }
+        panels.sort((a, b) => String(a.panelId).localeCompare(String(b.panelId)));
+
+        const panelEditDnd = detailed ? this._getTargetPanels(false).map(panel => CinnamonAdapter.getPanelDndDiagnostics(panel)) : undefined;
+        const ownership = this._panelOwnership.snapshot();
+        const interaction = this._nativeInteractionCoordinator.snapshot();
+        const panelRuntime = this._panelRuntimeObserver.snapshot();
+
+        let profileSummary: Record<string, unknown> = {};
+        for (let [panelId, profile] of Object.entries(this._profilesDoc.profiles)) {
+            profileSummary[panelId] = {
+                enabled: !!profile.enabled,
+                lastMonitor: profile.lastMonitor,
+                lastPosition: profile.lastPosition,
+                normalOpacity: profile.values.normalOpacity,
+                windowOpacity: profile.values.windowOpacity,
+                customWidthEnabled: profile.values.customWidthEnabled,
+                edgeOffsetEnabled: profile.values.edgeOffsetEnabled,
+                roundedCornersEnabled: profile.values.roundedCornersEnabled,
+                adaptiveAttachEnabled: profile.values.adaptiveAttachEnabled,
+                adaptiveFullPanelEnabled: profile.values.adaptiveFullPanelEnabled,
+                desktopAppletOpacity: profile.values.desktopAppletOpacity
+            };
+        }
+
+        let payload = {
+            version: this.metadata.version || "unknown",
+            diagnosticsMode: detailed ? "detailed" : "live",
+            updateMode: {
+                mode: "event-driven",
+                periodicPolling: false,
+                ownershipContract: "desired-state-authoritative/native-interaction-non-blocking",
+                panelAuthority: ownership.authority,
+                nativeOwnershipReasons: ownership.nativeReasons,
+                signalConnections: this._signalRegistry.connectionCount,
+                watchedWindows: this._windowTracker.watchedCount,
+                showingDesktopActive: this._windowTracker.showingDesktopActive,
+                watchedPanelActors: panelRuntime.watchedPanelActors,
+                watchedPanelContentActors: panelRuntime.watchedPanelContentActors,
+                signalGroups: this._signalRegistry.groupCount,
+                pendingGlobalDirtyMask: this._updateScheduler.pendingGlobalDirtyMask,
+                pendingPanelDirtyCount: this._updateScheduler.pendingPanelDirtyCount,
+                pendingAutohideReconciles: panelRuntime.pendingAutohideReconciles,
+                nativeAutohideBridgedPanels: this._nativeAutohideBridge.patchedPanelCount,
+                themeRecapturePending: !!this._themeDirty,
+                pendingIdleUpdate: this._updateScheduler.pendingIdleUpdate,
+                pendingProfileSettle: interaction.pendingProfileSettle,
+                pendingRebuild: interaction.pendingRebuild,
+                deferredNativeRebuildReason: interaction.deferredRebuildReason,
+                workspaceSwitching: interaction.workspaceSwitching,
+                pendingWorkspaceSettle: interaction.pendingWorkspaceSettle,
+                pendingWorkspaceUpdate: interaction.pendingWorkspaceUpdate,
+                workspaceCompletionLatched: interaction.workspaceCompletionLatched,
+                shellTransitionActive: interaction.shellTransitionActive,
+                shellTransitionSources: interaction.shellTransitionSources,
+                pendingShellSettle: interaction.pendingShellSettle,
+                pendingShellUpdate: interaction.pendingShellUpdate,
+                pendingPanelTopologyUpdate: interaction.pendingPanelTopologyUpdate,
+                panelEditModeActive: !!this._nativeInteractionCoordinator.panelEditModeActive,
+                panelEditGeometryMode: this._nativeInteractionCoordinator.panelEditModeActive ? "adaptive-live-preview" : "adaptive",
+                writingPanelHeight: !!this._panelHeightManager.writing,
+                pendingGeometrySettles: panelRuntime.pendingGeometrySettles
+            },
+            profilesVersion: this._profilesDoc.version,
+            panelProfiles: profileSummary,
+            nativePanelThicknessBaselines: this._panelHeightManager.readBaselines(),
+            panelEditDnd,
+            performance: {
+                ...this._metrics,
+                averageSyncMs: this._metrics.syncPasses > 0 ? this._metrics.totalSyncMs / this._metrics.syncPasses : 0
+            },
+            integrity: {
+                ok: panels.every(panel => panel.integrityOk !== false),
+                warnings: panels.filter(panel => panel.integrityOk === false).map(panel => ({
+                    panelId: panel.panelId, warnings: panel.integrityWarnings || []
+                }))
+            },
+            settings: {
+                windowCornersEnabled: !!this.windowCornersEnabled,
+                windowCornerRadius: clamp(this.windowCornerRadius, 12, 0, 48),
+                windowCornersSkipMaximized: !!this.windowCornersSkipMaximized,
+                windowCornersSkipTiled: !!this.windowCornersSkipTiled
+            },
+            windowCorners: this._rounder ? this._rounder.getDiagnostics(detailed) : {
+                enabled: !!this.windowCornersEnabled,
+                status: this._rounderError ? "unavailable" : "disabled",
+                error: this._rounderError
+            },
+            panels: panels
+        };
+        return JSON.stringify(payload, null, 2) + "\n";
+    },
+
+
+
+} satisfies AP.ControllerMethods;
+
+function init(metadata: Gjs.Metadata): void {
+    extension = new (AdaptivePanel as unknown as AP.ControllerConstructor)(metadata);
+}
+
+function enable(): void {
+    if (extension)
+        extension.enable();
+}
+
+function disable(): void {
+    if (extension)
+        extension.disable();
+}

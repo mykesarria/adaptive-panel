@@ -1,0 +1,10 @@
+{
+  "uuid": "adaptive-panel-transparency@local",
+  "name": "Adaptive Panel",
+  "description": "Adaptive opacity and optional panel customization, with experimental rounded windows that reuse Muffin native shadow blur around the new corners.",
+  "version": "2.6.2",
+  "url": "https://github.com/linuxmint/cinnamon",
+  "cinnamon-version": [
+    "6.6"
+  ]
+}

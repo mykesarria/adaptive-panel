@@ -1,0 +1,771 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/*
+ * Adaptive Panel - optional, experimental compositor window corner mask.
+ * Supports Cinnamon on X11 and Wayland through Meta.WindowActor + Cinnamon.GLSLEffect.
+ * No GTK theme changes, no native input-region changes, no background process.
+ * The effect is attached to the whole Meta.WindowActor. Using the top-level
+ * actor rather than an arbitrary child keeps the compositor aware of an active
+ * offscreen effect. The frame is clipped to a rounded SDF. Removed square-corner pixels borrow
+ * Muffin's own blurred straight-edge shadow and reproject it around the curve,
+ * avoiding both the old tangent notch and a synthetic gradient-looking shadow.
+ */
+const Cinnamon = imports.gi.Cinnamon;
+const Clutter = imports.gi.Clutter;
+const GObject = imports.gi.GObject;
+const Meta = imports.gi.Meta;
+const GLib = imports.gi.GLib;
+const Mainloop = imports.mainloop;
+const Main = imports.ui.main;
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
+const Policy = localModules?.windowPolicy ?? require("./windowPolicy");
+const EFFECT_NAME = "adaptive-panel-window-corners";
+const PREFIX = "[adaptive-panel@mykesarria]";
+
+// Signed distance to a circular rounded rectangle, with a one-pixel AA edge.
+// Cinnamon.GLSLEffect uses straight-alpha blending; convert the premultiplied
+// offscreen color back to straight RGB before applying the new alpha mask.
+const DECLARATIONS = `
+uniform vec4 ap_paint_rect;
+uniform vec4 ap_frame_rect;
+uniform float ap_radius;
+uniform float ap_clip_enabled;
+uniform float ap_panel_clip;
+`;
+const FRAGMENT = `
+float ap_source_alpha = cogl_color_out.a;
+vec3 ap_source_rgb = ap_source_alpha > 0.00001
+    ? cogl_color_out.rgb / ap_source_alpha
+    : vec3(0.0);
+float ap_target_alpha = ap_source_alpha;
+vec3 ap_target_rgb = ap_source_rgb;
+
+if (ap_clip_enabled > 0.5 && ap_radius > 0.0) {
+    vec2 ap_uv = cogl_tex_coord_in[0].xy;
+    vec2 ap_p = ap_paint_rect.xy + ap_uv * ap_paint_rect.zw;
+    vec2 ap_origin = ap_frame_rect.xy;
+    vec2 ap_extent = ap_frame_rect.zw;
+    vec2 ap_half = ap_extent * 0.5;
+    float ap_r = min(ap_radius, min(ap_half.x, ap_half.y));
+    vec2 ap_center = ap_origin + ap_half;
+
+    // Exact rounded-rectangle SDF. A single continuous curve is used for both
+    // clipping and shadow remapping, so there is no separate corner blend whose
+    // boundary can show up as the small arrow/notch seen in earlier versions.
+    vec2 ap_delta = ap_p - ap_center;
+    vec2 ap_abs = abs(ap_delta);
+    // Keep antialiasing at the frame edges and corner tangents; other pixels are native.
+    bool ap_corner_pixel = ap_abs.x > ap_half.x - ap_r - 2.0 && ap_abs.y > ap_half.y - ap_r - 2.0;
+    bool ap_frame_edge = ap_panel_clip < 0.5 &&
+        (abs(ap_abs.x - ap_half.x) < 2.0 || abs(ap_abs.y - ap_half.y) < 2.0);
+    if (ap_corner_pixel || ap_frame_edge) {
+    vec2 ap_q_round = ap_abs - (ap_half - vec2(ap_r));
+    float ap_round_distance = length(max(ap_q_round, vec2(0.0))) +
+        min(max(ap_q_round.x, ap_q_round.y), 0.0) - ap_r;
+
+    if (ap_panel_clip > 0.5) {
+        // Clip corner overflow, preserving icon magnification along straight edges.
+        if (ap_abs.x > ap_half.x - ap_r && ap_abs.y > ap_half.y - ap_r)
+            ap_target_alpha *= 1.0 - smoothstep(-0.75, 0.75, ap_round_distance);
+    } else {
+    bool ap_inside_frame_box = ap_p.x >= ap_origin.x && ap_p.y >= ap_origin.y &&
+        ap_p.x <= ap_origin.x + ap_extent.x && ap_p.y <= ap_origin.y + ap_extent.y;
+
+    // Re-use Muffin's own blurred shadow instead of drawing a synthetic opacity
+    // gradient. For a point around a rounded corner, sample the native shadow at
+    // the same normal distance from the nearest horizontal and vertical straight
+    // edges, then blend those samples by the circular corner normal. On a straight
+    // edge one weight becomes 1 and the sample maps back to the original texel.
+    float ap_shadow_distance = max(ap_round_distance, 0.0);
+    float ap_sample_distance = ap_inside_frame_box
+        ? max(ap_shadow_distance, 0.75)
+        : ap_shadow_distance;
+    vec2 ap_corner_vector = max(ap_q_round, vec2(0.0));
+    float ap_corner_length = length(ap_corner_vector);
+    vec2 ap_corner_normal = ap_corner_length > 0.0001
+        ? ap_corner_vector / ap_corner_length
+        : vec2(0.70710678);
+
+    float ap_left = ap_origin.x;
+    float ap_top = ap_origin.y;
+    float ap_right = ap_origin.x + ap_extent.x;
+    float ap_bottom = ap_origin.y + ap_extent.y;
+    float ap_sign_x = ap_delta.x < 0.0 ? -1.0 : 1.0;
+    float ap_sign_y = ap_delta.y < 0.0 ? -1.0 : 1.0;
+
+    vec2 ap_horizontal_point = vec2(
+        clamp(ap_p.x, ap_left + ap_r, ap_right - ap_r),
+        ap_sign_y < 0.0 ? ap_top - ap_sample_distance : ap_bottom + ap_sample_distance
+    );
+    vec2 ap_vertical_point = vec2(
+        ap_sign_x < 0.0 ? ap_left - ap_sample_distance : ap_right + ap_sample_distance,
+        clamp(ap_p.y, ap_top + ap_r, ap_bottom - ap_r)
+    );
+    vec2 ap_horizontal_uv = clamp((ap_horizontal_point - ap_paint_rect.xy) /
+        ap_paint_rect.zw, vec2(0.0), vec2(1.0));
+    vec2 ap_vertical_uv = clamp((ap_vertical_point - ap_paint_rect.xy) /
+        ap_paint_rect.zw, vec2(0.0), vec2(1.0));
+
+    vec4 ap_horizontal_sample = texture2D(cogl_sampler0, ap_horizontal_uv);
+    vec4 ap_vertical_sample = texture2D(cogl_sampler0, ap_vertical_uv);
+    float ap_horizontal_alpha = ap_horizontal_sample.a;
+    float ap_vertical_alpha = ap_vertical_sample.a;
+    vec3 ap_horizontal_rgb = ap_horizontal_alpha > 0.00001
+        ? ap_horizontal_sample.rgb / ap_horizontal_alpha
+        : vec3(0.0);
+    vec3 ap_vertical_rgb = ap_vertical_alpha > 0.00001
+        ? ap_vertical_sample.rgb / ap_vertical_alpha
+        : vec3(0.0);
+
+    // Preserve actor opacity applied by the existing pipeline. In normal window
+    // painting this ratio is 1; during a fade it prevents the borrowed shadow
+    // samples from becoming more opaque than the actor itself.
+    vec4 ap_raw_current = texture2D(cogl_sampler0, ap_uv);
+    float ap_alpha_mod = ap_raw_current.a > 0.00001
+        ? clamp(ap_source_alpha / ap_raw_current.a, 0.0, 1.0)
+        : 1.0;
+    ap_horizontal_alpha *= ap_alpha_mod;
+    ap_vertical_alpha *= ap_alpha_mod;
+
+    float ap_horizontal_weight = ap_corner_normal.y;
+    float ap_vertical_weight = ap_corner_normal.x;
+    float ap_weight_sum = max(ap_horizontal_weight + ap_vertical_weight, 0.0001);
+    float ap_native_shadow_alpha =
+        (ap_horizontal_alpha * ap_horizontal_weight + ap_vertical_alpha * ap_vertical_weight) /
+        ap_weight_sum;
+    vec3 ap_native_shadow_rgb =
+        (ap_horizontal_rgb * ap_horizontal_weight + ap_vertical_rgb * ap_vertical_weight) /
+        ap_weight_sum;
+
+    if (ap_inside_frame_box) {
+        // Derivative-aware antialiasing keeps the tangent between a straight edge
+        // and the circular arc subpixel-continuous at fractional coordinates.
+#ifdef GL_ES
+        float ap_aa = 0.75;
+#else
+        float ap_aa = clamp(fwidth(ap_round_distance) * 0.70, 0.58, 1.10);
+#endif
+        float ap_content_coverage = 1.0 - smoothstep(-ap_aa, ap_aa, ap_round_distance);
+        float ap_content_alpha = ap_source_alpha * ap_content_coverage;
+
+        // The area removed from the old square corner receives the real Muffin
+        // shadow sampled above. This produces the same blur/fog profile as the
+        // straight edges instead of an artificial linear/smoothstep gradient.
+        float ap_uncovered = 1.0 - ap_content_coverage;
+        float ap_shadow_alpha = ap_native_shadow_alpha * ap_uncovered;
+        ap_target_alpha = ap_content_alpha + ap_shadow_alpha * (1.0 - ap_content_alpha);
+        vec3 ap_premul = ap_source_rgb * ap_content_alpha +
+            ap_native_shadow_rgb * ap_shadow_alpha * (1.0 - ap_content_alpha);
+        ap_target_rgb = ap_target_alpha > 0.00001
+            ? ap_premul / ap_target_alpha
+            : vec3(0.0);
+    } else {
+        // Outside the frame the rectangular native shadow is reprojected around
+        // the rounded SDF. Straight-edge pixels sample themselves, so the native
+        // blur is byte-for-byte preserved there; only corner geometry changes.
+        ap_target_alpha = ap_native_shadow_alpha;
+        ap_target_rgb = ap_native_shadow_rgb;
+    }
+    }
+    }
+}
+
+cogl_color_out.rgb = ap_target_alpha > 0.00001 ? ap_target_rgb : vec3(0.0);
+cogl_color_out.a = ap_target_alpha;
+`;
+
+function rectValues(rect: unknown): AP.RectVector | null {
+    if (!rect)
+        return null;
+    let v: Array<number | undefined>;
+    if ((rect as AP.ForeignRect).origin && (rect as AP.ForeignRect).size)
+        v = [(rect as AP.ForeignRect).origin!.x, (rect as AP.ForeignRect).origin!.y, (rect as AP.ForeignRect).size!.width, (rect as AP.ForeignRect).size!.height];
+    else if ((rect as AP.ForeignRect).x1 !== undefined)
+        v = [(rect as AP.ForeignRect).x1!, (rect as AP.ForeignRect).y1!, (rect as AP.ForeignRect).x2! - (rect as AP.ForeignRect).x1!, (rect as AP.ForeignRect).y2! - (rect as AP.ForeignRect).y1!];
+    else
+        v = [(rect as AP.ForeignRect).x, (rect as AP.ForeignRect).y, (rect as AP.ForeignRect).width, (rect as AP.ForeignRect).height];
+    return v.every(Number.isFinite) && v[2]! > 0 && v[3]! > 0 ? v as AP.RectVector : null;
+}
+
+function validRect(rect: Gjs.Rect | null): boolean {
+    return !!rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) &&
+        rect.width > 0 && rect.height > 0;
+}
+
+// The offscreen target rectangle has a STAGE origin in Muffin. It must not be
+// mixed with frame coordinates relative to the window buffer. Derive the local
+// texture quad from the actual modelview change made by OffscreenEffect instead.
+// This also includes the native FBO padding and resource scaling, without
+// hardcoding shadow sizes or using the window's position on a particular screen.
+function matrixValues(value: unknown): number[] | null {
+    if (!value)
+        return null;
+    if (Array.isArray(value) && (value as AP.ForeignMatrix).length === 2 && typeof value[0] === "boolean")
+        value = value[0] ? value[1] : null;
+    if (!value)
+        return null;
+    let array: unknown = null;
+    try {
+        // Prefer public scalar fields: some older Cogl GIR files expose
+        // get_array() as a scalar pointer, not a 16-element JS array.
+        if ((value as AP.ForeignMatrix).xx !== undefined)
+            array = [(value as AP.ForeignMatrix).xx, (value as AP.ForeignMatrix).yx, (value as AP.ForeignMatrix).zx, (value as AP.ForeignMatrix).wx,
+                     (value as AP.ForeignMatrix).xy, (value as AP.ForeignMatrix).yy, (value as AP.ForeignMatrix).zy, (value as AP.ForeignMatrix).wy,
+                     (value as AP.ForeignMatrix).xz, (value as AP.ForeignMatrix).yz, (value as AP.ForeignMatrix).zz, (value as AP.ForeignMatrix).wz,
+                     (value as AP.ForeignMatrix).xw, (value as AP.ForeignMatrix).yw, (value as AP.ForeignMatrix).zw, (value as AP.ForeignMatrix).ww];
+        else if ((value as AP.ForeignMatrix).length === 16)
+            array = value;
+        else if (typeof (value as AP.ForeignMatrix).to_float === "function")
+            array = (value as AP.ForeignMatrix).to_float!();
+        else if (typeof (value as AP.ForeignMatrix).get_array === "function")
+            array = (value as AP.ForeignMatrix).get_array!();
+        if (array && (array as ArrayLike<unknown>).length === 1 && (array as unknown[])[0] && ((array as unknown[])[0] as ArrayLike<unknown>).length === 16)
+            array = (array as unknown[])[0];
+        if (!array || (array as ArrayLike<unknown>).length !== 16)
+            return null;
+        const copy = Array.from(array as ArrayLike<unknown>);
+        return copy.every(Number.isFinite) ? copy as number[] : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function localPaintRect(before: number[] | null, after: number[] | null, textureSize: number[] | null): AP.RectVector | null {
+    if (!before || !after || !textureSize || before.length !== 16 || after.length !== 16 ||
+        textureSize.length !== 2 || textureSize[0] <= 0 || textureSize[1] <= 0 ||
+        !Number.isFinite(textureSize[0]) || !Number.isFinite(textureSize[1]))
+        return null;
+    for (let i = 0; i < 16; i++) {
+        if (!Number.isFinite(before[i]) || !Number.isFinite(after[i]))
+            return null;
+    }
+    // Only accept the affine, axis-aligned relative quad which the mask handles.
+    // A perspective/3D animation or another effect must not be guessed at.
+    for (const matrix of [before, after]) {
+        if (Math.abs(matrix[3]) > 1e-5 || Math.abs(matrix[7]) > 1e-5 ||
+            Math.abs(matrix[11]) > 1e-5 || Math.abs(matrix[15] - 1) > 1e-5 ||
+            Math.abs(matrix[2]) > 1e-5 || Math.abs(matrix[6]) > 1e-5 ||
+            Math.abs(matrix[8]) > 1e-5 || Math.abs(matrix[9]) > 1e-5)
+            return null;
+    }
+    const a=before[0], b=before[4], c=before[1], d=before[5];
+    const determinant = a*d - b*c;
+    if (Math.abs(determinant) < 1e-8)
+        return null;
+    const xScale=(d*after[0] - b*after[1])/determinant;
+    const xy=(d*after[4] - b*after[5])/determinant;
+    const yx=(-c*after[0] + a*after[1])/determinant;
+    const yScale=(-c*after[4] + a*after[5])/determinant;
+    if (Math.abs(xy) > 1e-4 || Math.abs(yx) > 1e-4 || xScale <= 0 || yScale <= 0)
+        return null;
+    const dx=after[12]-before[12], dy=after[13]-before[13];
+    // Muffin paint_texture applies M * scale(1/resourceScale) * translate(fboOffset).
+    // Undo that scale in the translation to recover the SOURCE texture origin.
+    // Texture dimensions, unlike the origin, still need the inverse resource scale.
+    const rect=[(d*dx-b*dy)/(determinant*xScale), (-c*dx+a*dy)/(determinant*yScale),
+                xScale*textureSize[0], yScale*textureSize[1]];
+    return rect.every(Number.isFinite) ? rect as AP.RectVector : null;
+}
+
+function readModelview(paintContext: unknown): number[] | null {
+    if (!paintContext || typeof (paintContext as Gjs.PaintContext).get_framebuffer !== "function")
+        return null;
+    const framebuffer = (paintContext as Gjs.PaintContext).get_framebuffer!();
+    return framebuffer && typeof framebuffer.get_modelview_matrix === "function"
+        ? matrixValues(framebuffer.get_modelview_matrix()) : null;
+}
+
+let MaskClass: AP.MaskConstructor | null = null;
+function getMaskClass(): AP.MaskConstructor {
+    if (MaskClass)
+        return MaskClass;
+    if (!Cinnamon.GLSLEffect || !Cinnamon.SnippetHook)
+        throw new Error("Cinnamon.GLSLEffect is not available");
+    // A module can be re-evaluated after a Spice reload in the same process.
+    // Never reuse a GType name registered by an earlier copy of this module.
+    let name = `AdaptivePanelWindowMask_${Math.floor(GLib.get_monotonic_time())}`;
+    MaskClass = GObject.registerClass({ GTypeName: name }, class Mask extends Cinnamon.GLSLEffect {
+        declare _onFailure: (message: string) => void;
+        declare _failed: boolean;
+        declare _locations: Record<string, number>;
+        declare _uniformCache: Record<string, number[]>;
+        declare _frame: AP.RectVector | null;
+        declare _radius: number;
+        declare _beforeModelview: number[] | null;
+        declare _paintRect: AP.RectVector | null;
+        declare _textureSize: number[] | null;
+        declare _paintStatus: AP.PaintStatus;
+        declare _paintError: string | null;
+        _init(onFailure: (message: string) => void): void {
+            super._init();
+            this._onFailure = onFailure;
+            this._failed = false;
+            this._locations = {};
+            this._uniformCache = {};
+            this._frame = null;
+            this._radius = 0;
+            this._beforeModelview = null;
+            this._paintRect = null;
+            this._textureSize = null;
+            this._paintStatus = "not-painted";
+            this._paintError = null;
+            for (let key of ["ap_paint_rect", "ap_frame_rect", "ap_radius", "ap_clip_enabled", "ap_panel_clip"])
+                this._locations[key] = this.get_uniform_location(key);
+            this._uniform("ap_clip_enabled", [0]);
+            this._uniform("ap_panel_clip", [0]);
+        }
+        vfunc_build_pipeline(): void {
+            this.add_glsl_snippet(Cinnamon.SnippetHook.FRAGMENT, DECLARATIONS, FRAGMENT, false);
+        }
+        _uniform(name: string, values: number[]): void {
+            const previous = this._uniformCache[name];
+            if (previous && previous.length === values.length) {
+                let same = true;
+                for (let i = 0; i < values.length; i++) {
+                    if (previous[i] !== values[i]) { same = false; break; }
+                }
+                if (same) return;
+            }
+            this.set_uniform_float(this._locations[name], values.length, values);
+            this._uniformCache[name] = values.slice();
+        }
+        setPanelClip(): void {
+            this._uniform("ap_panel_clip", [1]);
+        }
+        updateFrame(frame: AP.RectVector, radius: number): void {
+            if (this._frame && this._radius === radius && frame.every((value, i) => value === this._frame![i]))
+                return;
+            this._frame = frame.slice() as AP.RectVector;
+            this._radius = radius;
+            this.queue_repaint();
+        }
+        vfunc_paint(...args: unknown[]): unknown {
+            // Capture each paint, including draws of a cached offscreen texture.
+            // pre_paint alone is not sufficient: moving a cached window does not
+            // necessarily redraw its surface, but the screen translation changes.
+            const previous = this._beforeModelview;
+            try {
+                this._beforeModelview = readModelview(args[0]);
+            } catch (e) {
+                this._beforeModelview = null;
+            }
+            try {
+                return super.vfunc_paint(...args);
+            } finally {
+                this._beforeModelview = previous;
+            }
+        }
+        _paintBounds(paintContext: unknown): AP.RectVector | null {
+            let size = null;
+            try {
+                if (typeof this.get_target_size === "function") {
+                    const target = this.get_target_size();
+                    if (target && target[0])
+                        size = [target[1], target[2]];
+                }
+            } catch (e) { /* The newer rectangle API also supplies texture size. */ }
+            if (!size && typeof this.get_target_rect === "function") {
+                const target = this.get_target_rect();
+                const rect = rectValues(Array.isArray(target) ? (target[0] ? target[1] : null) : target);
+                // Deliberately ignore the target's GLOBAL origin.
+                if (rect)
+                    size = rect.slice(2);
+            }
+            const after = readModelview(paintContext);
+            if (!this._beforeModelview || !after)
+                throw new Error("Cogl modelview is not available for local window masking; keeping native windows");
+            if (!size) {
+                this._paintStatus = "waiting-for-texture";
+                return null;
+            }
+            const rect = localPaintRect(this._beforeModelview, after, size);
+            if (rect) {
+                this._textureSize = size;
+                this._paintRect = rect;
+            } else {
+                this._paintStatus = "suspended-transform";
+            }
+            return rect;
+        }
+        getPaintDiagnostics(): AP.PaintDiagnostics {
+            // Plain JS snapshots only: never dereference a potentially disposed
+            // actor merely to generate the state file.
+            return {
+                status: this._paintStatus,
+                coordinateMethod: "local-modelview-delta",
+                textureSize: this._textureSize,
+                paintRect: this._paintRect,
+                frameRect: this._frame,
+                error: this._paintError
+            };
+        }
+        vfunc_paint_target(...args: unknown[]): void {
+            try {
+                const actor = this.get_actor();
+                const scaleX = actor ? Number(actor.scale_x) : 1;
+                const scaleY = actor ? Number(actor.scale_y) : 1;
+                const animating = !actor || Math.abs(scaleX - 1) > 0.001 || Math.abs(scaleY - 1) > 0.001;
+                if (this._failed || animating || !this._frame) {
+                    this._uniform("ap_clip_enabled", [0]);
+                    this._paintStatus = this._failed ? "unavailable" : "suspended-transform";
+                } else {
+                    const rect = this._paintBounds(args[0]);
+                    if (rect) {
+                        this._uniform("ap_paint_rect", rect);
+                        this._uniform("ap_frame_rect", this._frame);
+                        this._uniform("ap_radius", [this._radius]);
+                        this._uniform("ap_clip_enabled", [1]);
+                        this._paintStatus = "mask-submitted";
+                    } else {
+                        this._uniform("ap_clip_enabled", [0]);
+                    }
+                }
+            } catch (e) {
+                // Defer removing an effect until outside the compositor paint
+                // traversal. Do not break the panel if this optional module fails.
+                try { this._uniform("ap_clip_enabled", [0]); } catch (ignored) { }
+                if (!this._failed) {
+                    this._failed = true;
+                    this._paintStatus = "unavailable";
+                    this._paintError = String(e);
+                    this._onFailure(String(e));
+                }
+            }
+            try {
+                super.vfunc_paint_target(...args);
+            } catch (e) {
+                if (!this._failed) {
+                    this._failed = true;
+                    this._paintStatus = "unavailable";
+                    this._paintError = String(e);
+                    this._onFailure(String(e));
+                }
+            }
+        }
+    });
+    return MaskClass;
+}
+
+class WindowRounder implements AP.Rounder {
+    declare _Mask: AP.MaskConstructor;
+    declare _sessionType: string;
+    declare _onChanged: () => void;
+    declare _records: Map<Gjs.WindowActor, AP.WindowRecord>;
+    declare _closing: WeakSet<Gjs.Window>;
+    declare _signals: AP.Connection[];
+    declare _idle: number;
+    declare _pendingRecords: Set<AP.WindowRecord> | null;
+    declare _dead: boolean;
+    declare _failed: string | null;
+    declare _settings: AP.RounderSettings;
+    declare _exclusions: Set<string>;
+    constructor(onChanged: () => void) {
+        let sessionType = String(GLib.getenv("XDG_SESSION_TYPE") || "unknown").toLowerCase();
+        if (!["x11", "wayland"].includes(sessionType)) {
+            try {
+                if (typeof Meta.is_wayland_compositor === "function")
+                    sessionType = Meta.is_wayland_compositor() ? "wayland" : "x11";
+            } catch (e) { /* Keep the unsupported value below. */ }
+        }
+        if (!["x11", "wayland"].includes(sessionType))
+            throw new Error(`Window rounding is unsupported on session type: ${sessionType}`);
+        if (typeof Clutter.feature_available === "function" && Clutter.FeatureFlags &&
+            !Clutter.feature_available(Clutter.FeatureFlags.SHADERS_GLSL))
+            throw new Error("GLSL shaders are not available on this compositor");
+        this._Mask = getMaskClass();
+        this._sessionType = sessionType;
+        this._onChanged = onChanged;
+        this._records = new Map();
+        this._closing = new WeakSet();
+        this._signals = [];
+        this._idle = 0;
+        this._pendingRecords = new Set();
+        this._dead = false;
+        this._failed = null;
+        this._settings = { radius: 12, skipMaximized: true, skipTiled: true, exclude: "" };
+        this._exclusions = new Set();
+        const queue = () => this._queue();
+        for (let signal of ["window-created", "in-fullscreen-changed", "workareas-changed"])
+            this._connect(this._signals, global.display, signal, queue);
+        const wm = global.window_manager;
+        for (let signal of ["map", "unminimize", "minimize", "switch-workspace", "switch-workspace-complete"])
+            this._connect(this._signals, wm, signal, queue);
+        this._connect(this._signals, wm, "size-changed", (_manager, actor) =>
+            this._queue(this._records.get(actor as Gjs.WindowActor)));
+        this._connect(this._signals, global.workspace_manager, "active-workspace-changed", queue);
+        this._connect(this._signals, Main.layoutManager, "monitors-changed", queue);
+    }
+    _connect(list: AP.Connection[], obj: Gjs.SignalEmitter | null | undefined, signal: string, callback: Gjs.SignalCallback): void {
+        if (!obj || typeof obj.connect !== "function")
+            return;
+        try {
+            if (obj.is_finalized?.())
+                return;
+            const id = obj.connect(signal, callback);
+            list.push({ obj, id });
+        } catch (e) { /* Optional signals differ between Muffin versions. */ }
+    }
+    _disconnect(list: AP.Connection[], deadObject?: Gjs.SignalEmitter | null): void {
+        for (const signal of list) {
+            if (signal.obj === deadObject)
+                continue;
+            try { if (!signal.obj.is_finalized?.()) signal.obj.disconnect(signal.id); } catch (e) { /* Already disconnected. */ }
+        }
+        list.length = 0;
+    }
+    configure(settings: AP.RounderSettings): void {
+        this._settings = settings;
+        this._exclusions = Policy.parseExclusions(settings.exclude);
+        this._queue();
+    }
+    _queue(record?: AP.WindowRecord): void {
+        if (this._dead || this._failed)
+            return;
+        if (record)
+            this._pendingRecords?.add(record);
+        else
+            this._pendingRecords = null;
+        if (this._idle)
+            return;
+        this._idle = Mainloop.idle_add(() => {
+            this._idle = 0;
+            const pending = this._pendingRecords;
+            this._pendingRecords = new Set();
+            if (!this._dead) {
+                try { this._reconcile(pending); }
+                catch (e) { this._fail(String(e)); }
+            }
+            return false;
+        });
+    }
+    _fail(message: string): void {
+        if (this._failed || this._dead)
+            return;
+        // Release effects after the paint stack unwinds, then stop accepting events.
+        this._queue();
+        this._failed = message;
+        global.logError(`${PREFIX} window rounding disabled for this session: ${message}`);
+    }
+    _actors(): Gjs.WindowActor[] {
+        if (typeof global.get_window_actors === "function")
+            return global.get_window_actors();
+        if (typeof Meta.get_window_actors === "function")
+            return Meta.get_window_actors(global.display);
+        throw new Error("Muffin window-actor enumeration is not available");
+    }
+    _workspace(): Gjs.Workspace | null {
+        const manager = global.workspace_manager;
+        return manager && manager.get_active_workspace ? manager.get_active_workspace() : null;
+    }
+    _track(actor: Gjs.WindowActor, win: Gjs.Window): AP.WindowRecord {
+        const record: AP.WindowRecord = { actor, win, alive: true, signals: [], effect: null, reason: "new" };
+        this._records.set(actor, record);
+        this._connect(record.signals, actor, "destroy", () => {
+            this._closing.add(win);
+            record.alive = false;
+            this._forget(record, actor);
+            this._queue();
+        });
+        // unmanaging arrives while the window and actor are still valid.
+        this._connect(record.signals, win, "unmanaging", () => {
+            this._closing.add(win);
+            this._forget(record);
+            this._queue();
+        });
+        this._connect(record.signals, win, "unmanaged", () => {
+            this._closing.add(win);
+            this._forget(record, win);
+            this._queue();
+        });
+        const geometryChanged = () => {
+            if (!record.alive || this._dead || this._failed) return;
+            if (actor.is_finalized?.() || win.is_finalized?.()) return;
+            if (!record.effect) {
+                if (record.reason === "waiting-for-allocation") this._queue(record);
+                return;
+            }
+            try { this._updateFrame(record); }
+            catch (e) { this._fail(String(e)); }
+        };
+        this._connect(record.signals, win, "position-changed", geometryChanged);
+        this._connect(record.signals, actor, "notify::allocation", geometryChanged);
+        for (let signal of ["size-changed", "workspace-changed", "monitor-changed",
+            "notify::maximized-horizontally", "notify::maximized-vertically",
+            "notify::fullscreen", "notify::tile-type", "notify::tile-mode", "notify::minimized",
+            "notify::wm-class", "notify::wm-class-instance"])
+            this._connect(record.signals, win, signal, () => this._queue(record));
+        for (let signal of ["first-frame", "effects-completed", "notify::visible"])
+            this._connect(record.signals, actor, signal, () => this._queue(record));
+        return record;
+    }
+    _reason(record: AP.WindowRecord, workspace: Gjs.Workspace | null): string | null {
+        // Only called for a live record in _reconcile.
+        const win = record.win!;
+        const type = win.get_window_type();
+        if (![Meta.WindowType.NORMAL, Meta.WindowType.DIALOG, Meta.WindowType.MODAL_DIALOG, Meta.WindowType.UTILITY].includes(type))
+            return "window-type";
+        if (Policy.isFullscreen(win))
+            return "fullscreen";
+        if (win.minimized || record.actor!.visible === false || Policy.showingDesktop(workspace))
+            return "hidden";
+        if (typeof win.showing_on_its_workspace === "function" && !win.showing_on_its_workspace())
+            return "hidden";
+        if (workspace && typeof win.located_on_workspace === "function" && !win.located_on_workspace(workspace))
+            return "other-workspace";
+        if (this._settings.skipMaximized && Policy.maximizedAxes(win).some(Boolean))
+            return "maximized";
+        if (this._settings.skipTiled && Policy.isTiled(win))
+            return "tiled";
+        const wmClass = typeof win.get_wm_class === "function" ? win.get_wm_class() : "";
+        const instance = typeof win.get_wm_class_instance === "function" ? win.get_wm_class_instance() : "";
+        if ([wmClass, instance].some(value => this._exclusions.has(String(value || "").toLowerCase())))
+            return "excluded";
+        if (this._settings.radius <= 0)
+            return "radius-zero";
+        return null;
+    }
+    _removeEffect(record: AP.WindowRecord): void {
+        if (!record.effect)
+            return;
+        if (record.alive) {
+            try {
+                if (!record.actor!.is_finalized?.() && !record.actor!.is_destroyed?.())
+                    record.actor!.remove_effect(record.effect);
+            } catch (e) { /* Actor closing. */ }
+        }
+        record.effect = null;
+    }
+    _forget(record: AP.WindowRecord, deadObject?: Gjs.SignalEmitter | null): void {
+        this._records.delete(record.actor as Gjs.WindowActor);
+        this._removeEffect(record);
+        this._disconnect(record.signals, deadObject);
+        record.alive = false;
+        record.actor = null;
+        record.win = null;
+    }
+    _updateFrame(record: AP.WindowRecord): void {
+        const frame = record.win!.get_frame_rect();
+        const buffer = record.win!.get_buffer_rect();
+        if (!validRect(frame) || !validRect(buffer)) {
+            record.reason = "waiting-for-allocation";
+            this._removeEffect(record);
+            return;
+        }
+        if (!record.effect) {
+            const existing = record.actor!.get_effect(EFFECT_NAME);
+            if (existing) {
+                try { record.actor!.remove_effect(existing); } catch (e) { }
+            }
+            record.effect = new this._Mask(message => this._fail(message));
+            record.actor!.add_effect_with_name(EFFECT_NAME, record.effect);
+        }
+        record.effect.updateFrame(
+            [frame.x - buffer.x, frame.y - buffer.y, frame.width, frame.height],
+            Math.max(0, Math.min(48, this._settings.radius)) * (Number(global.ui_scale) || 1));
+    }
+    _reconcile(pending: Set<AP.WindowRecord> | null = null): void {
+        if (this._failed) {
+            this._disconnect(this._signals);
+            for (const record of Array.from(this._records.values()))
+                this._forget(record);
+            this._onChanged();
+            return;
+        }
+        const candidates = pending ? Array.from(pending, record => record.actor).filter(
+            (actor): actor is Gjs.WindowActor => !!actor && this._records.has(actor)) : this._actors();
+        const actors = candidates.filter(actor => !actor.is_finalized?.() && !actor.is_destroyed?.());
+        const workspace = this._workspace();
+        if (!pending) {
+            const current = new Set(actors);
+            for (const record of this._records.values()) {
+                if (!current.has(record.actor as Gjs.WindowActor)) {
+                    // A missing actor cannot safely be dereferenced. The destroy
+                    // signal normally already cleaned it; forget stale references.
+                    record.alive = false;
+                    this._forget(record, record.actor);
+                }
+            }
+        }
+        for (const actor of actors) {
+            let win;
+            try {
+                win = actor.meta_window || actor.get_meta_window();
+                if (!win || this._closing.has(win) || win.is_finalized?.())
+                    continue;
+            } catch (e) { continue; }
+            const record = this._records.get(actor) || this._track(actor, win);
+            try {
+                record.windowInfo = {
+                    wmClass: typeof win.get_wm_class === "function" ? win.get_wm_class() : null,
+                    monitor: typeof win.get_monitor === "function" ? win.get_monitor() : null,
+                    maximized: Policy.maximizedAxes(win).some(Boolean),
+                    fullscreen: Policy.isFullscreen(win)
+                };
+                const reason = this._reason(record, workspace);
+                record.reason = reason || "attached";
+                if (reason) {
+                    this._removeEffect(record);
+                    continue;
+                }
+                this._updateFrame(record);
+            } catch (e) {
+                this._removeEffect(record);
+                this._fail(String(e));
+                return;
+            }
+        }
+        this._onChanged();
+    }
+    getDiagnostics(includeWindows = true): AP.RounderDiagnostics {
+        const reasons: Record<string, number> = {};
+        let attached = 0;
+        const windows = [];
+        for (const record of this._records.values()) {
+            reasons[record.reason] = (reasons[record.reason] || 0) + 1;
+            if (record.effect)
+                attached++;
+            if (includeWindows && windows.length < 40) {
+                windows.push({
+                    ...record.windowInfo, reason: record.reason,
+                    effect: record.effect ? record.effect.getPaintDiagnostics() : null
+                });
+            }
+        }
+        return {
+            enabled: true,
+            status: this._failed ? "unavailable" : "experimental",
+            backend: `Cinnamon.GLSLEffect / Meta.WindowActor (${this._sessionType})`,
+            trackedWindows: this._records.size,
+            attachedEffects: attached,
+            radius: this._settings.radius,
+            skipMaximized: this._settings.skipMaximized,
+            skipTiled: this._settings.skipTiled,
+            reasons, error: this._failed,
+            windows, windowDetailsLimit: 40,
+            note: "Effect attachment is not proof of correct GPU rendering. Wayland clients may already provide transparent client-side rounded corners; the effect can clip to a larger radius but cannot restore pixels the client did not draw. The native input region is unchanged."
+        };
+    }
+    destroy(): void {
+        if (this._dead)
+            return;
+        this._dead = true;
+        this._pendingRecords = null;
+        if (this._idle) {
+            Mainloop.source_remove(this._idle);
+            this._idle = 0;
+        }
+        this._disconnect(this._signals);
+        for (const record of Array.from(this._records.values()))
+            this._forget(record);
+        this._records.clear();
+    }
+}
+
+function createPanelMask(onFailure: (message: string) => void): AP.MaskEffect {
+    const mask = new (getMaskClass())(onFailure);
+    mask.setPanelClip();
+    return mask;
+}
+
+var api = { WindowRounder, createPanelMask, DECLARATIONS, FRAGMENT, rectValues, validRect, matrixValues, localPaintRect } satisfies AP.WindowRounderModule;
+if (typeof module !== "undefined")
+    module.exports = api;

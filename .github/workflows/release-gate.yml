@@ -1,0 +1,59 @@
+name: Release gate
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          package-manager-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install native test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gettext libegl1 libgl1-mesa-dri cjs gir1.2-gdkpixbuf-2.0
+
+      - name: Install locked Node dependencies
+        run: npm ci
+
+      - name: Validate tag matches package version
+        if: github.ref_type == 'tag'
+        run: python3 tools/release_check.py tag "${GITHUB_REF_NAME}"
+
+      - name: Full release gate
+        run: npm run ci
+
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: adaptive-panel-${{ github.ref_name }}
+          path: |
+            release/*.zip
+            release/*.sh
+            release/SHA256SUMS
+            release/SPICE-SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
