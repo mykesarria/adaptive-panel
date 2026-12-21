@@ -173,3 +173,28 @@ Em `.build/mint27-687/scripts/`:
 
 Todos registram a entrada física durante a execução (0 eventos em todas as
 rodadas) e restauram extensões, ajustes e arquivos.
+
+## Cinnamon 6.6.9 em X11, dois monitores (21/12/2026)
+
+A 3.6.0 foi instalada no computador de uso diário do autor (dois monitores
+1920×1080, perfis próprios, cantos de janela ligados) e verificada com
+`local661.py`, numa área de trabalho vazia: **39/39**.
+
+- Encosto e opacidade mudam na linha exata da borda do painel. Uma janela no
+  outro monitor não conta; uma janela atravessando a divisa sobre o painel conta.
+- Maximizar e restaurar, com o modo de painel inteiro.
+- Dock em "ajuste ao conteúdo" nos **dois monitores**: vazio, com applets, com
+  ocultação automática e inteligente (inclusive conteúdo mudando escondido),
+  revelação e modo de edição.
+- Overview, Expo e troca de área de trabalho com dois painéis.
+- 10 ciclos de desligar e ligar: mesmo número de sinais (189) e integridade ok.
+- Ao desligar, o painel volta à largura do monitor.
+
+**Memória ao ligar e desligar:** o PSS do Cinnamon cresce cerca de 0,6 MiB por
+ciclo, mesmo com coleta de lixo forçada, em 30 ciclos. A 3.5.3 mostrou o mesmo
+(0,60 contra 0,64 e 0,68 na 3.6.0), então não é regressão. Não foi separado o
+que é da extensão e o que é do carregador do Cinnamon; outra extensão cresceu
+2,4 MiB por ciclo no mesmo teste. Em uso normal a extensão não é religada.
+
+Um aviso `St-CRITICAL` de CSS aparece uma vez a cada ativação, igual na 3.5.3.
+
