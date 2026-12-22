@@ -325,6 +325,8 @@ interface PanelLayoutOverride {
     replacement: Gjs.PanelBoxCalculator;
     wasOwn: boolean;
     padding: number;
+    onContentLength?: () => void;
+    reportedLength?: number;
 }
 const panelLayouts = new Map<Gjs.Panel, PanelLayoutOverride>();
 const panelGeometryWrites = new Map<Gjs.Panel, { actor: Gjs.Actor; desired?: () => Gjs.Rect | null; restore: () => void }>();
@@ -524,7 +526,7 @@ function restorePanelGeometryWrites(panel: Gjs.Panel): void {
     record.restore();
 }
 
-function syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, desired?: () => Gjs.Rect | null): void {
+function syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, desired?: () => Gjs.Rect | null, onContentLength?: () => void): void {
     const panels = getPanels();
     for (const previous of floatingPanels) {
         if (!panels.includes(previous))
@@ -540,13 +542,14 @@ function syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, de
     const existing = panelLayouts.get(panel);
     if (existing) {
         existing.padding = padding;
+        existing.onContentLength = onContentLength;
         return;
     }
     const key = typeof panel._calculateBoxes === "function" ? "_calculateBoxes" : "_calcBoxSizes";
     const original = panel[key];
     if (typeof original !== "function")
         return;
-    const record: PanelLayoutOverride = { key, original, padding, replacement: original, wasOwn: Object.prototype.hasOwnProperty.call(panel, key) };
+    const record: PanelLayoutOverride = { key, original, padding, onContentLength, replacement: original, wasOwn: Object.prototype.hasOwnProperty.call(panel, key) };
     record.replacement = (length, crossSize, vertical) => {
         // Keep Cinnamon's edit-mode drop targets and compression/RTL behavior.
         if (panelLayouts.get(panel) !== record || isPanelEditMode())
@@ -558,9 +561,19 @@ function syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, de
             return Math.max(0, Number(sizes?.[1]) || Number(sizes?.[0]) || 0);
         };
         const first = natural(zones.start), center = natural(zones.center), last = natural(zones.end);
+        const margin = Math.max(0, record.padding) * (Number(global.ui_scale) || 1);
+        const wanted = first + center + last + 2 * margin;
+        // The centre zone fills what the ends leave, so a smaller request moves no
+        // allocation and emits no signal. Report each new length once: a clamped dock never fits.
+        if (Math.abs(wanted - length) < 1) {
+            record.reportedLength = undefined;
+        } else if (record.reportedLength !== wanted) {
+            record.reportedLength = wanted;
+            record.onContentLength?.();
+        }
         if (first + center + last > length)
             return original.call(panel, length, crossSize, vertical);
-        const inset = Math.min(Math.max(0, record.padding) * (Number(global.ui_scale) || 1), (length - first - center - last) / 2);
+        const inset = Math.min(margin, (length - first - center - last) / 2);
         const start = Math.round(first + inset), end = Math.round(length - last - inset);
         const rtl = imports.gi.St.TextDirection?.RTL;
         return !vertical && rtl !== undefined && panel.actor?.get_direction?.() === rtl

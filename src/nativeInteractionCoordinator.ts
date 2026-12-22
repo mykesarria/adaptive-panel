@@ -529,6 +529,9 @@ class NativeInteractionCoordinator implements AP.NativeInteractionCoordinatorIns
             this.scheduleRebuild("panels-enabled-settled", PANEL_TOPOLOGY_REBUILD_DELAY_MS);
             if (this._shellTransitionSources.has("overview"))
                 this.syncShellView();
+            else if (this._panelEditModeActive)
+                // The rebuild waits for the edit to end; the moved panel and its neighbours cannot.
+                this.syncPanelEditPreview();
             return false;
         });
         this._panelTopologySettleId = id;

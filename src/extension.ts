@@ -310,6 +310,7 @@ AdaptivePanel.prototype = {
             cancelAutohideReconcile: panelId => this._panelRuntimeObserver.cancelAutohideReconcile(panelId),
             scheduleAutohideReconcile: panel => this._panelRuntimeObserver.scheduleAutohideReconcile(panel),
             scheduleRebuild: (reason, delay) => this._nativeInteractionCoordinator.scheduleRebuild(reason, delay),
+            queueContentUpdate: panelId => this._queueUpdate(DIRTY_CONTENT_ALLOCATION | DIRTY_GEOMETRY | DIRTY_STRUT | DIRTY_DIAGNOSTICS, panelId),
             onError: message => global.logError(`[${UUID}] ${message}`)
         });
         this._panelRuntimeObserver = new PanelRuntimeObserverModule.PanelRuntimeObserver({

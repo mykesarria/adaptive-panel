@@ -4,7 +4,7 @@
 
 A auditoria cobriu o código da 3.6.0: ciclo de vida, sinais e temporizadores, persistência e perfis, geometria, painel oculto, modo de edição, aparência, tela de configurações, instalador e compatibilidade com o Cinnamon 6.8.7 (Mint 27).
 
-Não apareceu falha crítica nem perda de dados. AUD-01, 02, 03, 05 e 06 foram corrigidos (o AUD-06 apareceu depois, nos testes em sessão real). AUD-04 foi mantido de propósito, com um número de uso real. A passada de estilo ficou mais leve.
+Não apareceu falha crítica nem perda de dados. AUD-01, 02, 03, 05 e 06 foram corrigidos (o AUD-06 apareceu depois, nos testes em sessão real). O QA de 22 de dezembro achou mais três, AUD-07 a 09, também corrigidos. AUD-04 foi mantido de propósito, com um número de uso real. A passada de estilo ficou mais leve.
 
 ## Método e limites
 
@@ -26,6 +26,9 @@ Não apareceu falha crítica nem perda de dados. AUD-01, 02, 03, 05 e 06 foram c
 | AUD-04 | P4 | Com o botão do mouse segurado sobre o painel, um ajuste pequeno vira uma passada completa | `r1-held-button.js` | Mantido |
 | AUD-05 | P3 antes de publicar | Links quebrados e um caminho local na documentação | varredura dos `.md` versionados | **Corrigido** |
 | AUD-06 | P4 | Cor nativa dos botões não é lida na lista de janelas clássica, e há um aviso no log a cada ativação | `nested/wl.py` e `nested/crit.py` | **Corrigido** |
+| AUD-07 | P3 | O dock ajustado ao conteúdo não encolhe quando um applet do centro diminui | `qa/p13.py` e `qa/p14.py` | **Corrigido** |
+| AUD-08 | P3 | Painel movido no modo de edição fica no tamanho nativo e pode cobrir o vizinho | `qa/p10.py` | **Corrigido** |
+| AUD-09 | P4 | A extensão ainda lê elementos de um painel removido, com avisos no log | `qa/qa4.py` | **Corrigido** |
 
 ### AUD-01 · Painel novo herda o perfil do painel removido
 
@@ -83,6 +86,20 @@ Para saber a cor que o tema daria a um elemento, a extensão cria um `St.ThemeNo
 
 **Correção:** os dois passam um espaço, que o St aceita como "sem estilo". No Cinnamon 6.6.9 isolado, os avisos caíram a zero e a cor pintada ficou igual à do tema. Os mocks aceitavam `null` e texto vazio, por isso os testes não viam o erro. Agora recusam os dois.
 
+### AUD-07 · Dock que não encolhe
+
+No modo ajustar ao conteúdo, a zona central recebe todo o espaço que as pontas deixam. Quando um applet do centro diminuía, a zona continuava do mesmo tamanho, o Clutter não emitia sinal e o dock ficava grande até outro evento, como abrir uma janela. O mesmo valia para um aumento que ainda coubesse na sobra. No Cinnamon isolado, 102 de 150 mudanças de tamanho não foram seguidas.
+
+**Correção:** o cálculo das zonas já mede o conteúdo a cada alocação. Agora ele avisa quando a medida não cabe mais no comprimento atual, uma vez por medida, para que um dock limitado pelo monitor não entre em repetição. Depois da correção, 0 de 75 falhas, e nenhuma passada com o painel parado ou com 80 realocações do mesmo tamanho.
+
+### AUD-08 · Painel movido no modo de edição
+
+A atualização depois de mover um painel esperava o fim da edição. Até lá, o dock movido ficava com o comprimento inteiro do monitor. Um painel vertical personalizado ao lado não abria espaço, e os dois se cobriam. Agora a prévia do modo de edição roda assim que o painel assenta. Se o mouse estiver ocupado no painel, ela espera.
+
+### AUD-09 · Elementos de um painel removido
+
+Um temporizador nativo de ocultar ou mostrar podia disparar depois da remoção e passar pela nossa ponte, que mexia em zonas já destruídas. A passada de estilo também lia applets que já tinham saído do painel. Nada quebrava, mas o St registrava avisos `already disposed`. Os dois acessos acabaram. Nas sessões aleatórias ainda há avisos desse tipo, mas as pilhas deles passam só por arquivos do Cinnamon, como `popupMenu.js`. Um roteiro curto de mover, criar e remover painéis não os provocou nem com a extensão ligada, nem desligada (`qa/p30.py`). Por isso não dá para afirmar que ocorreriam sem ela.
+
 ## Compatibilidade com o Mint 27 (Cinnamon 6.8.7)
 
 - Todos os métodos do painel que a extensão altera continuam existindo. O par `_calcBoxSizes` (6.6) e `_calculateBoxes` (6.8) já é tratado.
@@ -136,7 +153,7 @@ Para manutenção: há cerca de cem blocos `catch` vazios em `src/`. A maioria p
 
 ## Validação das correções
 
-- `npm test` em partes paralelas: sem falhas, 528 linhas de verificação aprovadas.
+- `npm test` em partes paralelas: sem falhas, 551 linhas de verificação aprovadas (528 antes do QA).
 - Estresse com sementes: 48 rodadas de 240 passos. Shader, pacotes, pacote do Spices e instalador: sem falhas.
 - Cinnamon 6.6.9 real em Xephyr, com HOME, D-Bus e dconf próprios: 28 verificações de comportamento, sem falhas. Cobrem dock ajustado ao conteúdo e painel de 90%, ocultação automática e inteligente, conteúdo mudando com o painel escondido, modo de edição, Overview, Expo, troca de área de trabalho e 5 ciclos de desligar e ligar.
 
@@ -159,7 +176,34 @@ Tempo por passada no painel real, com 182 atores, alternando a busca antiga e a 
 | Janelas | 5,59 | 4,62 | 17% |
 | Completa | 5,69 | 4,45 | 22% |
 
-**Continua sem verificação:** Cinnamon 6.8.7 em Wayland com estas correções, dois monitores, arrastar applets com o mouse nesta rodada, e o AUD-06 na sessão do Dell.
+### QA de uso (22 de dezembro)
+
+O mouse foi simulado por XTest, com eventos reais do X. As sessões isoladas usam o Cinnamon 6.6.9 instalado.
+
+| Roteiro | O que cobre | Resultado |
+| --- | --- | --- |
+| `qa1.py` | Barra no topo e dock embaixo, janelas arrastadas, ocultação, tela cheia, reordenar ícones | 23/23 |
+| `qa2.py` | Mover painéis clicando no destino, modo de edição, arrastar applets, menus | 31/32; 32/32 ao repetir |
+| `qa3.py` | Quatro painéis, ocultação mista, espessura, temas, Overview e Expo | 19/20 |
+| `qa5.py` | Sessão iniciada em escala 2x | 14 etapas, com um único aviso: o ícone do menu, descrito abaixo |
+| `qa6.py` | Dois monitores em Wayland aninhado, borda compartilhada, applet arrastado entre monitores | 28/28 |
+| `qa4.py` | Ações aleatórias com semente, 9 sessões, quatro delas com dois monitores | 1.123 ações, 0 falhas depois das correções |
+| `qa7.py` | Sessão real do Dell (X11), dois monitores, com a 3.6.1 instalada **antes** de AUD-07 a 09 | 33/33 |
+
+As falhas da tabela e outras diferenças vistas são do próprio Cinnamon, conferidas com a extensão desligada ou no código nativo:
+
+- Com outro menu aberto, o primeiro clique direito no painel só fecha esse menu.
+- Num painel de 24 px, o applet de lançadores pede 26 px. O ícone do menu passa 8 px de uma barra de 28 px em escala 2x.
+- Na ocultação inteligente, o painel some quando a janela ativa está em outro monitor.
+- No modo de edição, o vão entre duas zonas não aceita applets.
+
+No fim do teste na sessão real, o dconf do Cinnamon e as configurações da extensão ficaram iguais ao backup.
+
+**Limite conhecido:** um painel vertical com a personalização desligada fica com o retângulo do Cinnamon, que não conta a margem de um dock flutuante. Se o dock ocupar quase toda a largura, os dois se cobrem no canto pela altura da margem (8 px no teste). Com a personalização ligada no painel vertical, isso não acontece.
+
+**Observação em aberto:** em uma execução, um dock escondido na borda entre dois monitores deixou o fundo vazio na tela. Não se repetiu em mais de 300 verificações, inclusive em sessões recém-iniciadas. A causa não foi encontrada.
+
+**Continua sem verificação:** Cinnamon 6.8.7 em Wayland com estas correções, AUD-06 a 09 na sessão do Dell, e desconectar um monitor de verdade.
 
 ## Reproduzir
 

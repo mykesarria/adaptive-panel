@@ -15,7 +15,7 @@ declare namespace AP {
         setPanelSlideActive(actor: Gjs.Actor, active: boolean): void;
         isDragging(): boolean;
         isPointerBusy(panelOnly?: boolean, ignorePanelMenu?: Gjs.Panel): boolean;
-        syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, desired?: () => Gjs.Rect | null): void;
+        syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, desired?: () => Gjs.Rect | null, onContentLength?: () => void): void;
         restorePanelLayout(panel: Gjs.Panel | string): void;
         restoreAllPanelLayouts(): void;
         setActorHiddenFromPick(actor: Gjs.Actor, hidden: boolean): boolean;

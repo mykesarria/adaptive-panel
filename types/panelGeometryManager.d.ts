@@ -16,6 +16,7 @@ declare namespace AP {
         cancelAutohideReconcile(panelId: string | number): void;
         scheduleAutohideReconcile(panel: Gjs.Panel): void;
         scheduleRebuild(reason: string, delay?: number): void;
+        queueContentUpdate(panelId: string): void;
         onError(message: string): void;
     }
 

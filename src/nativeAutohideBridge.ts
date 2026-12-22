@@ -268,7 +268,8 @@ class NativeAutohideBridge implements AP.NativeAutohideBridgeInstance {
         reveal = true
     ): void {
         const actor = panel.actor;
-        if (!actor || typeof actor.ease !== "function") {
+        // A pending native timer can still call this after the panel and its zones were destroyed.
+        if (!actor || panel._destroyed || typeof actor.ease !== "function") {
             original.call(panel);
             return;
         }

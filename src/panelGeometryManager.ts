@@ -257,7 +257,7 @@ class PanelGeometryManager implements AP.PanelGeometryManagerInstance {
                     if (this._options.isPanelEditModeActive() ? CinnamonAdapter.isPointerBusy(false, panel) : CinnamonAdapter.isDragging())
                         return null;
                     return CinnamonAdapter.getCachedPanelGeometry(panel, state);
-                });
+                }, () => this._options.queueContentUpdate(state.panelId));
             } else {
                 CinnamonAdapter.restorePanelLayout(panel);
             }

@@ -7,6 +7,8 @@ Adaptive Panel is an event-driven Cinnamon extension for per-panel opacity, geom
 - A new panel no longer starts with the look of a removed one. The saved values are kept and come back when you turn customization on again.
 - A notification appears when the saved settings cannot be read. The file is left untouched.
 - Window buttons of the classic Window List use the theme's own colour when they have rounded backgrounds and no indicators.
+- A fit-to-content dock now shrinks when an applet in its centre gets smaller.
+- A panel moved during panel edit mode takes its right size at once, without covering its neighbour.
 - **Lighter:** on a real panel, the most common update takes about 40% less time.
 
 See `CHANGELOG.md` and `docs/audits/AUDITORIA-CODIGO-3.6.0.md`.

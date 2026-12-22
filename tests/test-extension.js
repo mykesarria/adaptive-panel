@@ -2451,6 +2451,49 @@ test('2.16.1 native panel topology move forgets disposed decoration actors and s
     e.ext.disable();
 });
 
+test('a panel moved while editing settles at once instead of waiting for edit mode to end',()=>{
+    for(const held of [false,true]){
+        const e=environment(),timer=name=>{const id=e.ext._nativeInteractionCoordinator[name],source=e.sources.get(id);assert.ok(source,name);const again=source.fn();if(!again)e.sources.delete(id);return again;};
+        e.settings.connect('changed::panels-enabled',()=>{e.panel.panelPosition=2;e.actor.set_size(40,1080);e.actor.set_position(0,0);});
+        e.ext.enable();setPanelPrefs(e,{customWidthEnabled:true,widthMode:'fixed',widthPixels:600},'1');
+        e.settings.set_boolean('panel-edit-mode',true);
+        // The move target reacts to the press, so the button can still be down.
+        if(held){e.globalObj.get_pointer=()=>[e.actor.x+5,e.actor.y+5,256];}
+        e.settings.set_strv('panels-enabled',['1:0:left']);timer('panelTopologySettleSourceId');
+        if(held){
+            assert.equal(e.actor.height,1080,'nothing moves under a pressed button');assert.equal(timer('profileSettleSourceId'),true);
+            e.globalObj.get_pointer=()=>[900,500,0];assert.equal(timer('profileSettleSourceId'),false);
+        }
+        assert.equal(e.ext._nativeInteractionCoordinator.panelEditModeActive,true);
+        assert.equal(e.actor.width,40);assert.equal(e.actor.height,600,'the moved panel keeps its own length while editing');
+        assert.deepEqual(Array.from(e.ext._panelOwnership.nativeReasons),['panel-edit']);
+        assert.equal(e.ext._nativeInteractionCoordinator.deferredRebuildReason,'panels-enabled-settled','reservations still wait for the end of the edit');
+        e.settings.set_boolean('panel-edit-mode',false);e.flush();assert.equal(e.errors.length,0);e.ext.disable();assert.equal(e.sources.size,0);
+    }
+});
+
+test('styles of applets destroyed with their panel are dropped without touching the disposed actors',()=>{
+    const e=environment(),parts=addEdgeActors(e);e.ext.enable();setPanelPrefs(e,{roundedCornersEnabled:true,cornerRadius:12},'1');
+    const gone=[parts.leftChild,parts.rightChild].filter(actor=>state(e).edgeActorStyles.has(actor));assert.ok(gone.length>0);
+    for(const actor of gone){actor.destroy();for(const zone of [parts.left,parts.right])zone.children=zone.children.filter(child=>child!==actor);}
+    // St logs a critical for every read of a disposed actor.
+    let reads=0;for(const actor of gone)actor.get_style=()=>{reads++;return null;};
+    e.ext._syncAllPanels(true);assert.equal(reads,0);
+    for(const actor of gone)assert.equal(state(e).edgeActorStyles.has(actor),false);
+    assert.equal(e.errors.length,0);e.ext.disable();assert.equal(reads,0);
+});
+
+test('a native reveal that fires after its panel was removed never writes to the disposed zones',()=>{
+    const e=environment();addEdgeActors(e);e.settings.values['panels-autohide']=['1:intel'];e.ext.enable();
+    setPanelPrefs(e,{customWidthEnabled:true,widthMode:'fixed',widthPixels:300,edgeOffsetEnabled:true,edgeMargin:12});
+    e.panel._destroyed=true;let writes=0;
+    for(const zone of [e.panel._leftBox,e.panel._centerBox,e.panel._rightBox].filter(Boolean)){
+        const ease=zone.ease||(()=>{});Object.defineProperty(zone,'ease',{configurable:true,get:()=>ease,set:()=>{writes++;}});
+    }
+    e.panel._hidden=true;e.panel._showPanel();e.panel._hidePanel();
+    assert.equal(writes,0);assert.equal(e.errors.length,0);e.ext.disable();
+});
+
 test('2.16.1 disabling during panel topology settle releases ownership and timer',()=>{
     const e=environment();e.ext.enable();
     e.settings.set_strv('panels-enabled',['1:0:left']);
@@ -3075,6 +3118,27 @@ test('disabling rounding removes desktop bar edge radii without losing hover',()
     bar.hover=true;bar.emit('notify::hover');setPanelPrefs(e,{roundedCornersEnabled:false});
     assert.ok(!bar.style.includes('border-radius-topright: 14px;'));
     assert.ok(bar.style.includes('1.000'));e.ext.disable();
+});
+
+test('content dock follows a centre applet that shrinks, although its zone keeps the same allocation',()=>{
+    for(const vertical of [false,true]){
+        const e=environment(),axis=vertical?'height':'width',sizes={start:42,center:128,end:38};
+        const zone=name=>{const actor=new Actor({x:0,y:0,width:10,height:10});actor.get_preferred_width=actor.get_preferred_height=()=>[0,sizes[name]];return actor;};
+        if(vertical){e.panel.panelPosition=2;e.actor.set_size(40,1080);}
+        e.panel._leftBox=zone('start');e.panel._centerBox=zone('center');e.panel._rightBox=zone('end');
+        e.panel._calcBoxSizes=()=>[0,0];e.ext.enable();
+        setPanelPrefs(e,{customWidthEnabled:true,widthMode:'content',contentPadding:16},'1');e.flush();
+        // Native allocation asks for the zone boundaries on every relayout of the panel.
+        const allocate=()=>Array.from(e.panel._calcBoxSizes(e.actor[axis],40,vertical));
+        assert.equal(e.actor[axis],240);const before=allocate();
+        const passes=e.ext._metrics.syncPasses;allocate();e.flush();assert.equal(e.ext._metrics.syncPasses,passes,'an unchanged request costs nothing');
+        sizes.center=60;assert.deepEqual(allocate(),before,'precondition: no allocation signal can announce the shrink');
+        allocate();e.flush();assert.equal(e.actor[axis],172);assert.equal(e.ext._metrics.syncPasses,passes+1,'one pass per change');
+        sizes.center=300;allocate();e.flush();assert.equal(e.actor[axis],412);
+        sizes.center=9000;allocate();e.flush();const clamped=e.ext._metrics.syncPasses;allocate();allocate();e.flush();
+        assert.equal(e.ext._metrics.syncPasses,clamped,'content larger than the monitor cannot loop');
+        assert.equal(e.errors.length,0);e.ext.disable();assert.equal(e.sources.size,0);
+    }
 });
 
 test('dock packs asymmetric zones and restores native layout on mode change and disable',()=>{

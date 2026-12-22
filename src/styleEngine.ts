@@ -934,7 +934,9 @@ class StyleEngine implements AP.StyleEngineInstance {
     private _syncPanelAppletStyles(panel: Gjs.Panel, state: AP.PanelState, prefs: AP.PanelProfileValues): void {
         const reachable = this._getReachableCurrentActors(panel);
         for (const [actor, original] of state.edgeActorStyles) {
-            if (!this._panelAppletStyles.has(actor)) {
+            if (!reachable.has(actor)) {
+                state.edgeActorStyles.delete(actor);
+            } else if (!this._panelAppletStyles.has(actor)) {
                 const native = this._nativeContainerStyle(actor, original);
                 state.edgeActorStyles.set(actor, native);
                 this._appletOriginalStyles.set(actor, native);
