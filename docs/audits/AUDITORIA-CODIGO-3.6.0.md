@@ -199,11 +199,13 @@ As falhas da tabela e outras diferenças vistas são do próprio Cinnamon, confe
 
 No fim do teste na sessão real, o dconf do Cinnamon e as configurações da extensão ficaram iguais ao backup.
 
+**Repetição com as correções:** depois de instalar o commit `c79a7c1` e reiniciar o Cinnamon, `qa7.py` rodou de novo na sessão real do Dell. As partes A e B deram 33/33. A parte nova, D, deu 11/11: o dock seguiu o applet do centro em 13 de 13 mudanças (AUD-07), assumiu o tamanho certo nos quatro lados durante a edição (AUD-08) e foi removido três vezes durante a ocultação sem avisos no log (AUD-09).
+
 **Limite conhecido:** um painel vertical com a personalização desligada fica com o retângulo do Cinnamon, que não conta a margem de um dock flutuante. Se o dock ocupar quase toda a largura, os dois se cobrem no canto pela altura da margem (8 px no teste). Com a personalização ligada no painel vertical, isso não acontece.
 
 **Observação em aberto:** em uma execução, um dock escondido na borda entre dois monitores deixou o fundo vazio na tela. Não se repetiu em mais de 300 verificações, inclusive em sessões recém-iniciadas. A causa não foi encontrada.
 
-**Continua sem verificação:** Cinnamon 6.8.7 em Wayland com estas correções, AUD-06 a 09 na sessão do Dell, e desconectar um monitor de verdade.
+**Continua sem verificação:** Cinnamon 6.8.7 em Wayland com estas correções, AUD-06 na sessão do Dell, e desconectar um monitor de verdade.
 
 ## Reproduzir
 
