@@ -3,6 +3,7 @@
 """Regression tests for the SemVer/release gate itself."""
 from pathlib import Path
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -71,5 +72,37 @@ with tempfile.TemporaryDirectory() as folder:
         pass
     else:
         raise AssertionError('source manifest must reject links to unlisted local files')
+
+
+def broken_document_links(root):
+    """Relative Markdown links that GitHub cannot open, and paths of a local home directory."""
+    problems = []
+    for document in sorted([*root.glob('*.md'), *(root / 'docs').rglob('*.md')]):
+        text = document.read_text(encoding='utf-8')
+        name = document.relative_to(root)
+        problems += [f'{name}: {path}' for path in re.findall(r'/home/[a-z][\w.-]*', text)]
+        for target in re.findall(r'\]\(([^)\s]+)\)', text):
+            path = target.split('#', 1)[0]
+            if not path or re.match(r'[a-z]+:', path):
+                continue
+            resolved = (document.parent / path).resolve()
+            if not resolved.is_relative_to(root) or resolved.relative_to(root).parts[:1] in ((), ('.build',)) or not resolved.exists():
+                problems.append(f'{name}: {target}')
+    return problems
+
+
+with tempfile.TemporaryDirectory() as folder:
+    sample = Path(folder).resolve()
+    (sample / 'docs').mkdir()
+    (sample / '.build').mkdir()
+    (sample / '.build/log.txt').touch()
+    (sample / 'code.ts').touch()
+    (sample / 'docs/a.md').write_text('[ok](../code.ts#L4) [web](https://example.org/x) [part](#top) '
+                                      '[root](code.ts) [line](../code.ts:4) [local](../.build/log.txt) /home/someone/x')
+    assert broken_document_links(sample) == [
+        'docs/a.md: /home/someone', 'docs/a.md: code.ts', 'docs/a.md: ../code.ts:4', 'docs/a.md: ../.build/log.txt']
+if (ROOT / '.git').exists():  # the source archive carries only part of the documents
+    problems = broken_document_links(ROOT)
+    assert not problems, f'{len(problems)} broken links, for example: {problems[:5]}'
 
 print(f'OK release engineering: SemVer/tag gate and native settings entrypoint verified for v{current}')

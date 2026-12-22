@@ -27,6 +27,8 @@ const SignalRegistryModule: AP.SignalRegistryModule = localModules?.signalRegist
 const PanelRuntimeObserverModule: AP.PanelRuntimeObserverModule = localModules?.panelRuntimeObserver.api ?? require("./panelRuntimeObserver");
 const PanelContextMenuIntegrationModule: AP.PanelContextMenuIntegrationModule = localModules?.panelContextMenuIntegration.api ?? require("./panelContextMenuIntegration");
 const NativeAutohideBridgeModule: AP.NativeAutohideBridgeModule = localModules?.nativeAutohideBridge.api ?? require("./nativeAutohideBridge");
+const I18n: AP.I18nModule = localModules?.i18n.api ?? require("./i18n");
+const _ = I18n._;
 
 const UUID = "adaptive-panel@mykesarria";
 const DIAGNOSTICS_WRITE_DELAY_MS = 400;
@@ -209,6 +211,7 @@ AdaptivePanel.prototype = {
         this._normalizedProfiles = new WeakMap<AP.PanelProfile, AP.PanelProfile>();
         this._writingProfiles = false;
         this._invalidProfiles = false;
+        this._configuredPanelIds = new Set();
 
         // Optional geometry. All disabled by default.
         this.customHeightEnabled = false;
@@ -578,10 +581,21 @@ AdaptivePanel.prototype = {
             this.settings.bind("overlap-control-enabled", "overlapControlEnabled", () => this._onLegacyPanelSettingChanged("overlapControlEnabled"));
             this.settings.bind("allow-window-overlap", "allowWindowOverlap", () => this._onLegacyPanelSettingChanged("allowWindowOverlap"));
         } catch (e) {
-            global.logError(`[${UUID}] settings initialization failed; using defaults: ${e}`);
+            global.logError(`[${UUID}] settings refused; panels stay native: ${e}`);
             try { this.settings?.finalize(); }
             catch (cleanupError) { global.logError(`[${UUID}] settings cleanup failed: ${cleanupError}`); }
             this.settings = null;
+        }
+    },
+
+    _notifySettingsRefused: function(this: AP.Controller): void {
+        try {
+            Main.warningNotify?.(
+                _("Adaptive Panel could not read its settings"),
+                _("Panels keep the native Cinnamon look. The settings file was not changed. Restore a valid copy, then turn the extension off and on.")
+            );
+        } catch (e) {
+            global.logError(`[${UUID}] could not show the settings warning: ${e}`);
         }
     },
 
@@ -595,6 +609,8 @@ AdaptivePanel.prototype = {
             message => global.logError(`[${UUID}] ${message}`)
         );
         this._initSettings();
+        if (!this.settings)
+            this._notifySettingsRefused();
         this._enabled = true;
         this._exportDiagnostics();
         this._nativeInteractionCoordinator.initialize();
@@ -703,7 +719,11 @@ AdaptivePanel.prototype = {
         // Resolution changes can retain panel/monitor IDs; retire old geometry before pending repairs run.
         if (!this._signalRegistry.connect(Main.layoutManager, "monitors-changed", () => this._nativeInteractionCoordinator.onPanelTopologyChanged()))
             this._signalRegistry.connect(global.display, "monitors-changed", () => this._nativeInteractionCoordinator.onPanelTopologyChanged());
-        this._signalRegistry.connect(global.settings, "changed::panels-enabled", () => this._nativeInteractionCoordinator.onPanelTopologyChanged());
+        this._configuredPanelIds = this._readConfiguredPanelIds();
+        this._signalRegistry.connect(global.settings, "changed::panels-enabled", () => {
+            this._retireRemovedPanelProfiles();
+            this._nativeInteractionCoordinator.onPanelTopologyChanged();
+        });
         this._signalRegistry.connect(global.settings, "changed::panels-autohide", this._onNativeStrutSettingsChanged.bind(this));
         this._signalRegistry.connect(global.settings, "changed::panels-height", () => {
             // Writes performed by Adaptive Panel are already followed by the
@@ -934,7 +954,7 @@ AdaptivePanel.prototype = {
     },
 
     _ensurePanelProfiles: function(this: AP.Controller): void {
-        if (this._invalidProfiles)
+        if (this._invalidProfiles || !this.settings)
             return;
         let panels = this._getPanels().filter(panel => this._isSupportedPanel(panel));
         let doc = this._profilesDoc;
@@ -982,6 +1002,35 @@ AdaptivePanel.prototype = {
         this._profilesDoc = doc;
         if (changed || (shouldMigrate && panels.length > 0) || !this.panelProfilesJson)
             this._savePanelProfiles(doc);
+    },
+
+    _readConfiguredPanelIds: function(this: AP.Controller): Set<string> {
+        return new Set(global.settings.get_strv("panels-enabled")
+            .map(entry => entry.split(":"))
+            .filter(parts => parts.length === 3)
+            .map(parts => parts[0]));
+    },
+
+    // Cinnamon gives a new panel the lowest free ID. Without this, it would start
+    // with the look of the removed panel that used to own that ID. Panels on an
+    // unplugged monitor stay in panels-enabled, so they keep their activation.
+    _retireRemovedPanelProfiles: function(this: AP.Controller): void {
+        const configured = this._readConfiguredPanelIds();
+        const removed = Array.from(this._configuredPanelIds).filter(id => !configured.has(id));
+        this._configuredPanelIds = configured;
+        if (this._invalidProfiles)
+            return;
+        let changed = false;
+        for (const id of removed) {
+            const profile = this._profilesDoc.profiles[id];
+            if (!profile?.enabled)
+                continue;
+            profile.enabled = false;
+            this._normalizedProfiles.delete(profile);
+            changed = true;
+        }
+        if (changed)
+            this._savePanelProfiles(this._profilesDoc);
     },
 
     _getPanelProfile: function(this: AP.Controller, panel: Gjs.Panel): AP.PanelProfile | null {

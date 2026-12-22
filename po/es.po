@@ -690,3 +690,9 @@ msgstr "La ventana enfocada toca el panel"
 
 msgid "Fullscreen windows always use the window opacity."
 msgstr "Las ventanas a pantalla completa siempre usan la opacidad con ventana."
+
+msgid "Adaptive Panel could not read its settings"
+msgstr "Adaptive Panel no pudo leer su configuración"
+
+msgid "Panels keep the native Cinnamon look. The settings file was not changed. Restore a valid copy, then turn the extension off and on."
+msgstr "Los paneles mantienen la apariencia nativa de Cinnamon. El archivo de configuración no se modificó. Restaura una copia válida y luego desactiva y activa la extensión."

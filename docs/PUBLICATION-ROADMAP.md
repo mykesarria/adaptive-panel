@@ -1,7 +1,7 @@
 # Adaptive Panel — Roadmap para publicação
 
 Data de referência: 2026-09-18  
-Baseline atual: **3.6.0**
+Baseline atual: **3.6.1**
 
 Este documento registra decisões fechadas e pendências que orientam o desenvolvimento até a primeira versão pública estável.
 

@@ -1,6 +1,15 @@
-# Adaptive Panel 3.6.0
+# Adaptive Panel 3.6.1
 
 Adaptive Panel é uma extensão event-driven para Cinnamon com perfis por painel, opacidade, geometria, painel flutuante, cantos arredondados e comportamentos adaptativos, preservando a soberania do Cinnamon durante interações nativas.
+
+## 3.6.1 — Correções e atualizações mais leves
+
+- Um painel novo não começa mais com a aparência de um painel removido. Os valores salvos ficam guardados e voltam quando você religa a personalização.
+- Uma notificação aparece quando as configurações salvas não podem ser lidas. O arquivo não é alterado.
+- Os botões da Lista de janelas clássica usam a cor do tema quando têm fundo arredondado e indicadores desligados.
+- **Mais leve:** num painel real, a atualização mais comum leva cerca de 40% menos tempo.
+
+Detalhes em `CHANGELOG.md` e em `docs/audits/AUDITORIA-CODIGO-3.6.0.md`.
 
 ## 3.6.0 — Linux Mint 27 e docks estáveis
 

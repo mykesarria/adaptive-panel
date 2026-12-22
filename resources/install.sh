@@ -4,7 +4,7 @@ set -euo pipefail
 umask 022
 UUID="adaptive-panel@mykesarria"
 LEGACY_UUID="adaptive-panel-transparency@local"
-VERSION="3.6.0"
+VERSION="3.6.1"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_DIR="${SCRIPT_DIR}/${UUID}"
 DATA_ROOT="${XDG_DATA_HOME:-${HOME}/.local/share}"
@@ -78,7 +78,7 @@ if [[ "${HOME}" != /* || ! -d "${HOME}" ]]; then
     exit 1
 fi
 
-for file in extension.js i18n.js metadata.json settings-schema.json settingsPage.py xappSettingsCompat.py LICENSE windowPolicy.js windowRounder.js panelProfiles.js cinnamonAdapter.js diagnosticsWriter.js windowTracker.js updateScheduler.js geometryEngine.js panelOwnership.js strutWorkareaManager.js styleEngine.js panelHeightManager.js panelStateManager.js panelGeometryManager.js panelSyncCoordinator.js nativeInteractionCoordinator.js signalRegistry.js panelRuntimeObserver.js panelContextMenuIntegration.js; do
+for file in extension.js i18n.js metadata.json settings-schema.json settingsPage.py xappSettingsCompat.py LICENSE windowPolicy.js windowRounder.js panelProfiles.js cinnamonAdapter.js diagnosticsWriter.js windowTracker.js updateScheduler.js geometryEngine.js panelOwnership.js strutWorkareaManager.js styleEngine.js panelHeightManager.js panelStateManager.js panelGeometryManager.js panelSyncCoordinator.js nativeInteractionCoordinator.js signalRegistry.js panelRuntimeObserver.js panelContextMenuIntegration.js nativeAutohideBridge.js; do
     if [[ ! -f "${SOURCE_DIR}/${file}" ]]; then
         echo "Arquivo ausente: ${SOURCE_DIR}/${file}" >&2
         exit 1
@@ -272,7 +272,10 @@ fi
 
 cat <<'MSG'
 
-A versao 3.6.0 traz suporte ao Linux Mint 27 / Cinnamon 6.8, validado em Wayland numa
+A versao 3.6.1 corrige a heranca do visual de paineis removidos, avisa quando as
+configuracoes nao podem ser lidas e deixa cada atualizacao do painel mais leve.
+
+A serie 3.6 traz suporte ao Linux Mint 27 / Cinnamon 6.8, validado em Wayland numa
 maquina real, e torna estavel o modo "Ajustar ao conteudo" para paineis estilo dock: um
 dock vazio continua visivel e, no modo de edicao, oferece espaco para soltar applets.
 

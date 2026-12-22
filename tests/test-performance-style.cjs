@@ -60,6 +60,59 @@ test('last panel restoration or disposal releases cached colours before reenable
         e.ext.enable();engine._iconColor(item);assert.equal(lookups,2);e.ext.disable();assert.equal(e.errors.length,0);
     }
 });
+function countedPanel(e){
+    // Two zones of plain applets around three window buttons, each with inner actors.
+    const reads={children:new Map(),classes:new Map(),stage:new Map()},inner=[],plain=[],items=[];
+    const count=(actor,group)=>{
+        for(const [name,map] of [['get_children',reads.children],['get_style_class_name',reads.classes]]){
+            const native=actor[name].bind(actor);actor[name]=()=>{map.set(actor,(map.get(actor)||0)+1);return native();};
+        }
+        actor.get_stage=()=>{reads.stage.set(actor,(reads.stage.get(actor)||0)+1);return {};};
+        group.push(actor);return actor;
+    };
+    const applet=()=>{const box=count(new Actor({width:60,height:40,styleClass:'applet-box'}),plain);
+        for(let n=0;n<4;n++)box.add_child(count(new Actor({width:10,height:10}),plain));e.actor.add_child(box);};
+    for(let n=0;n<5;n++)applet();
+    for(let n=0;n<3;n++){const {item,box}=button(e,n);count(item,items);count(box,inner);
+        for(let i=0;i<8;i++)box.add_child(count(new Actor({width:4,height:4}),inner));}
+    const reset=()=>Object.values(reads).forEach(map=>map.clear());
+    const most=(map,group)=>Math.max(0,...group.map(actor=>map.get(actor)||0));
+    return {reads,inner,plain,items,reset,most};
+}
+test('an allocation pass finds window buttons without entering them or testing other applets',()=>{
+    const e=environment(),engine=e.ext._styleEngine,p=countedPanel(e);e.ext.enable();
+    const prefs={...e.load('panelProfiles').defaultValues(),windowIndicatorsEnabled:true};
+    engine.sync(e.panel,state(e),prefs,75,false);assert.equal(engine._windowIndicators.size,3);
+    p.reset();engine.syncAllocation(e.panel,state(e),prefs);
+    assert.equal(engine._windowIndicators.size,3);
+    assert.equal(p.most(p.reads.children,p.inner),0,'the inside of a window button never holds another one');
+    assert.equal(p.most(p.reads.stage,p.plain),0,'only window buttons need the unmount check');
+    assert.equal(p.most(p.reads.children,p.plain),1);assert.equal(p.most(p.reads.classes,p.plain),1);
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
+test('a style pass reads each applet class once per walk',()=>{
+    const e=environment(),engine=e.ext._styleEngine,p=countedPanel(e);e.ext.enable();
+    const prefs={...e.load('panelProfiles').defaultValues(),windowIndicatorsEnabled:true};
+    engine.sync(e.panel,state(e),prefs,75,false);p.reset();engine.sync(e.panel,state(e),prefs,75,false);
+    // One walk styles applets; the second one runs after those writes, which may replace actors.
+    assert.ok(p.most(p.reads.classes,p.plain)<=2,`class reads: ${p.most(p.reads.classes,p.plain)}`);
+    assert.ok(p.most(p.reads.children,p.plain)<=2);
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
+test('window buttons are still found at any depth, and a closing or destroyed one is released',()=>{
+    const e=environment(),engine=e.ext._styleEngine;e.ext.enable();
+    const prefs={...e.load('panelProfiles').defaultValues(),windowIndicatorsEnabled:true},items=[];
+    let parent=e.actor;for(let depth=0;depth<6;depth++){const box=new Actor({width:200,height:40});parent.add_child(box);parent=box;}
+    for(let n=0;n<3;n++){const {item}=button(e,n);e.actor.children.splice(e.actor.children.indexOf(item),1);item.get_stage=()=>({});parent.add_child(item);items.push(item);}
+    engine.syncAllocation(e.panel,state(e),prefs);
+    assert.deepEqual([...engine._windowIndicators.keys()],items);
+    items[0]._delegate.groupState.willUnmount=true;items[1].get_stage=()=>null;
+    engine.syncAllocation(e.panel,state(e),prefs);
+    assert.deepEqual([...engine._windowIndicators.keys()],[items[2]]);
+    items[2].destroy();engine.syncAllocation(e.panel,state(e),prefs);
+    assert.equal(engine._windowIndicators.size,0);
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
 test('disabled hover does not inspect unrelated icon actors',()=>{
     const e=environment(),engine=e.ext._styleEngine,prefs={...e.load('panelProfiles').defaultValues(),appIconHoverAnimationEnabled:false},items=[];
     for(let n=0;n<20;n++){const {item,box}=button(e,n);box.translation_x=7;items.push({box,record:engine._createWindowIndicatorRecord(item,'1',prefs,'bottom')});}

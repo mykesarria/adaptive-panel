@@ -21,6 +21,9 @@ declare namespace AP {
         _savePanelProfiles(doc: AP.PanelProfilesDocument): void;
         _mainPanelId(panels: Gjs.Panel[]): string | null;
         _ensurePanelProfiles(): void;
+        _notifySettingsRefused(): void;
+        _readConfiguredPanelIds(): Set<string>;
+        _retireRemovedPanelProfiles(): void;
         _getPanelProfile(panel: Gjs.Panel): AP.PanelProfile | null;
         _syncWindowRounder(): void;
         _adoptNativePanelHeights(): void;
@@ -71,6 +74,7 @@ declare namespace AP {
         _normalizedProfiles: WeakMap<AP.PanelProfile, AP.PanelProfile>;
         _writingProfiles: boolean;
         _invalidProfiles: boolean;
+        _configuredPanelIds: Set<string>;
         _panelStates: Map<string, AP.PanelState>;
         _diagnosticsPath: string;
         _diagnosticsBus: Gjs.GioDBusExportedObject | null;

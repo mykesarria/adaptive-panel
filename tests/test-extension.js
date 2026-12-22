@@ -3742,6 +3742,7 @@ test('unchanged hover allocations skip tree scans, canvas resizing and redraws',
     const invalidations=drawings.map(drawing=>drawing.canvas.invalidations);
     let scans=0,resizes=0;
     const collect=engine._collectCurrentActorTree;engine._collectCurrentActorTree=function(...args){scans++;return collect.apply(this,args);};
+    const search=engine._findWindowItems;engine._findWindowItems=function(...args){scans++;return search.apply(this,args);};
     for(const drawing of drawings){const resize=drawing.canvas.set_size;drawing.canvas.set_size=function(...args){resizes++;return resize.apply(this,args);};}
     for(let frame=0;frame<60;frame++)for(const item of items){
         item._delegate.iconBox.emit('allocation-changed');item.emit('allocation-changed');
@@ -5262,13 +5263,31 @@ test('a panel without inline CSS reads its native theme colour instead of the fa
     const styles=[];
     e.imports.gi.St.ThemeContext={get_for_stage:value=>{assert.equal(value,stage);return context;}};
     e.imports.gi.St.ThemeNode={new:(...args)=>{
-        // St rejects a null inline style (and the read used to fall back to rgb(30,30,30)).
-        assert.notEqual(args[7],null);styles.push(args[7]);
+        // St rejects a null inline style and logs a critical for an empty one.
+        assert.ok(args[7],'the inline style must be a non-empty string');styles.push(args[7]);
         return {get_background_color:()=>({red:26,green:26,blue:26,alpha:255})};
     }};
     assert.deepEqual({...engine.readThemeColor(actor,null)},{red:26,green:26,blue:26});
     assert.deepEqual({...engine.readThemeColor(actor,'padding: 2px;')},{red:26,green:26,blue:26});
-    assert.deepEqual(styles,['','padding: 2px;']);
+    assert.deepEqual(styles,[' ','padding: 2px;']);
+});
+
+test('a window button without inline CSS reads its native colour (classic window-list)',()=>{
+    const e=environment(),engine=e.ext._styleEngine,actor=new Actor({styleClass:'window-list-item-box bottom'}),stage={};
+    actor.get_stage=()=>stage;actor.get_important=()=>false;
+    actor.get_theme_node=()=>({get_parent:()=>null,get_theme:()=>null,get_element_type:()=>'StWidget',get_element_id:()=>null,
+        get_element_classes:()=>['window-list-item-box','bottom'],get_pseudo_classes:()=>['focus']});
+    e.imports.gi.St.ThemeContext={get_for_stage:()=>({})};
+    e.imports.gi.St.ThemeNode={new:(...args)=>{
+        if(args[7]===null)throw new Error('Argument inline_style may not be null');
+        assert.ok(args[7],'St logs a critical for an empty inline style');
+        return {get_background_color:()=>({red:225,green:225,blue:225,alpha:51})};
+    }};
+    for(const nativeStyle of [null,'',' ']){
+        const record={actor,nativeStyle,nativeState:null,color:{red:82,green:148,blue:226},opacity:34};
+        assert.equal(engine._readItemNativeColor(record),true);
+        assert.deepEqual({...record.color},{red:225,green:225,blue:225});assert.equal(Math.round(record.opacity),20);
+    }
 });
 
 test('unchanged rounded edge containers keep their CSS without triggering child theme traversals',()=>{
@@ -5630,6 +5649,33 @@ test('held panel shortcut click keeps centered desktop panel from snapping to le
     }
     assert.deepEqual(geometry(),desired);
     e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+});
+
+function refuseSettings(e){
+    // Cinnamon leaves isReady false when the saved file is damaged or holds an invalid value.
+    e.ext.settings?.finalize();e.ext.settings=null;
+    e.imports.ui.settings.ExtensionSettings=class{constructor(){this.isReady=false;}finalize(){}};
+}
+test('refused settings leave every panel native and tell the user once per activation',()=>{
+    const e=environment(),notices=[];refuseSettings(e);
+    e.main.warningNotify=(title,body)=>notices.push([title,body]);
+    e.ext.enable();e.flush();
+    assert.equal(notices.length,1);assert.ok(notices[0].every(text=>typeof text==='string'&&text.length>0));
+    assert.equal(e.actor.style,'');assert.equal(e.ext._panelStates.size,0);
+    assert.deepEqual(e.settings.get_strv('panels-height'),['1:40']);
+    assert.equal(e.errors.length,1,'one root cause is logged, without follow-up save errors');
+    assert.ok(!/using defaults/.test(e.errors[0]),'no default is applied, so the log must not claim it');
+    e.ext.disable();assert.equal(e.sources.size,0);
+});
+test('a failing notification does not stop the extension from loading',()=>{
+    const e=environment();refuseSettings(e);
+    e.main.warningNotify=()=>{throw new Error('no message tray');};
+    e.ext.enable();e.flush();assert.equal(e.ext._enabled,true);
+    e.ext.disable();assert.equal(e.sources.size,0);
+});
+test('accepted settings never notify',()=>{
+    const e=environment(),notices=[];e.main.warningNotify=(...args)=>notices.push(args);
+    e.ext.enable();e.flush();assert.equal(notices.length,0);e.ext.disable();
 });
 
 assert.ok(passed>0,'AP_TEST_FILTER did not select any tests');

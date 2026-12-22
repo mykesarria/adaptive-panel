@@ -1,14 +1,14 @@
-# Adaptive Panel 3.6.0 - instalacao de desenvolvimento
+# Adaptive Panel 3.6.1 - instalacao de desenvolvimento
 
 Instale como o usuário da sessão Cinnamon, sem `sudo`:
 
 ```bash
-bash install-adaptive-panel-v3.6.0.sh
+bash install-adaptive-panel-v3.6.1.sh
 ```
 
 Preferências existentes do UUID público são preservadas. A migração do UUID legado continua disponível.
 
-A 3.6.0 traz suporte ao Linux Mint 27 / Cinnamon 6.8 e torna estável o modo **Ajustar ao conteúdo** (painéis estilo dock). Se uma instância antiga ainda estiver carregada, saia da sessão e entre de novo; no Wayland, reiniciar o Cinnamon encerra a sessão.
+A série 3.6 traz suporte ao Linux Mint 27 / Cinnamon 6.8 e torna estável o modo **Ajustar ao conteúdo** (painéis estilo dock). Se uma instância antiga ainda estiver carregada, saia da sessão e entre de novo; no Wayland, reiniciar o Cinnamon encerra a sessão.
 
 Diagnóstico:
 

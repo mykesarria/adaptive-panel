@@ -36,6 +36,9 @@ ficam em `.build/phase3-audit/`, excluído dos pacotes.
   ao criar um painel; esse ID continua herdando seu perfil salvo. A extensão não
   apaga nem desativa silenciosamente esses valores para adivinhar uma nova
   identidade. Esse é um contrato por ID, não por identidade física do monitor.
+  **Alterado na 3.6.1:** quando o Cinnamon remove um painel, a ativação do
+  perfil é desligada e os valores continuam salvos. Ver AUD-01 em
+  `AUDITORIA-CODIGO-3.6.0.md`.
 - A descoberta no editor informa presença física; o runtime mantém os metadados
   canônicos e aplica somente aos atores existentes. Falha da API pública mantém
   o fallback anterior, sem inventar um índice lógico confiável para novos perfis.

@@ -1,8 +1,8 @@
 {
   "name": "adaptive-panel",
-  "version": "3.6.0",
+  "version": "3.6.1",
   "private": true,
-  "description": "Adaptive Panel 3.6.0: Linux Mint 27 / Cinnamon 6.8 support and stable fit-to-content docks.",
+  "description": "Adaptive Panel 3.6.1: Linux Mint 27 / Cinnamon 6.8 support and stable fit-to-content docks.",
   "license": "GPL-3.0-or-later",
   "engines": {
     "node": ">=20"

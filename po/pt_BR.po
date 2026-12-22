@@ -690,3 +690,9 @@ msgstr "A janela em foco encosta no painel"
 
 msgid "Fullscreen windows always use the window opacity."
 msgstr "Janelas em tela cheia sempre usam a opacidade com janela."
+
+msgid "Adaptive Panel could not read its settings"
+msgstr "O Adaptive Panel não conseguiu ler as configurações"
+
+msgid "Panels keep the native Cinnamon look. The settings file was not changed. Restore a valid copy, then turn the extension off and on."
+msgstr "Os painéis continuam com a aparência nativa do Cinnamon. O arquivo de configurações não foi alterado. Restaure uma cópia válida e depois desative e ative a extensão."

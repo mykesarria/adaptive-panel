@@ -1,4 +1,4 @@
-# Adaptive Panel 3.6.0 - publication boundary
+# Adaptive Panel 3.6.1 - publication boundary
 
 ## Editor UX recovery (unreleased)
 

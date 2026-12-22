@@ -1,6 +1,15 @@
-# Adaptive Panel 3.6.0
+# Adaptive Panel 3.6.1
 
 Adaptive Panel is an event-driven Cinnamon extension for per-panel opacity, geometry, floating offsets, rounded styling and adaptive behavior, while preserving native-interaction ownership.
+
+## 3.6.1 — Fixes and lighter panel updates
+
+- A new panel no longer starts with the look of a removed one. The saved values are kept and come back when you turn customization on again.
+- A notification appears when the saved settings cannot be read. The file is left untouched.
+- Window buttons of the classic Window List use the theme's own colour when they have rounded backgrounds and no indicators.
+- **Lighter:** on a real panel, the most common update takes about 40% less time.
+
+See `CHANGELOG.md` and `docs/audits/AUDITORIA-CODIGO-3.6.0.md`.
 
 ## 3.6.0 — Linux Mint 27 and stable docks
 

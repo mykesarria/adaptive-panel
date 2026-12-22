@@ -82,7 +82,7 @@ O `TrackedWorkspaceSwitchAction` usa `Main.overview.workspacesView` sempre que `
 - Enquanto a Modern Overview está visível, a ponte coloca em `Main.overview.workspacesView` um único objeto de rolagem, com identidade estável. Ao fechar ou desativar, devolve o valor original.
 - Fechar no meio do gesto cancela o deslizar.
 
-**Validação ao vivo**, com 4 workspaces: 19/19, com e sem o Adaptive Panel. Ao final, nenhuma posse de transição sobrou no Adaptive Panel. ([captura no progresso 0,5](../../.build/mint27-687/scripts/ws-mid.png))
+**Validação ao vivo**, com 4 workspaces: 19/19, com e sem o Adaptive Panel. Ao final, nenhuma posse de transição sobrou no Adaptive Panel. (captura no progresso 0,5 (arquivo local `.build/mint27-687/scripts/ws-mid.png`))
 
 ### W687-04 · Atualização sem sair da sessão mantinha o código antigo
 
@@ -126,7 +126,7 @@ No modo "ajuste ao conteúdo", o comprimento era só o conteúdo mais preenchime
 
 `panelGeometryManager.ts` passa o estado de edição do painel ao motor. O teste novo em `tests/test-geometry-engine.cjs` falhou antes da correção e passa nas quatro bordas, com escala 1 e 2.
 
-**Ao vivo:** 40 × 40 px em repouso e 160 × 40 px no modo de edição. ([repouso](../../.build/mint27-687/scripts/dock-empty-crop.png), [edição](../../.build/mint27-687/scripts/dock-empty-edit-crop.png))
+**Ao vivo:** 40 × 40 px em repouso e 160 × 40 px no modo de edição. (repouso (arquivo local `.build/mint27-687/scripts/dock-empty-crop.png`), edição (arquivo local `.build/mint27-687/scripts/dock-empty-edit-crop.png`))
 
 ## Mudanças em outro projeto
 
@@ -183,7 +183,7 @@ Usei um perfil com todos os recursos ligados: flutuante, ajuste ao conteúdo, ca
 - Overview e Expo, abrir e fechar, confirmado e cancelado.
 - Em cada cenário: visibilidade final correta, geometria e estilo do painel restaurados, nenhuma posse de transição do shell sobrando (`shellTransitionActive`, `nativeOwnershipReasons`, `pendingShellSettle`) e integridade no fim.
 
-**Editor de configurações:** abre como cliente Wayland nativo com Python 3.14, sem erros, com as cinco abas e todo em pt_BR. Os arquivos Python compilam com `SyntaxWarning` tratado como erro. ([captura](../../.build/mint27-687/scripts/ap-editor2.png))
+**Editor de configurações:** abre como cliente Wayland nativo com Python 3.14, sem erros, com as cinco abas e todo em pt_BR. Os arquivos Python compilam com `SyntaxWarning` tratado como erro. (captura (arquivo local `.build/mint27-687/scripts/ap-editor2.png`))
 
 **Journal:** durante todas as rodadas, nenhum `JS ERROR`, `JS WARNING`, `Traceback` ou `CRITICAL`.
 
@@ -239,7 +239,7 @@ O histórico do CHANGELOG concentra correções em cinco áreas: saltos de posi�
 | Modo de edição | Cinco ciclos de entrar e sair voltam ao mesmo painel. Overview aberto durante a edição mantém o painel centralizado e ajustado. |
 | Persistência | Três ciclos de desativar e ativar e um `ReloadXlet` reproduzem o painel. O arquivo de configuração não foi reescrito por nenhum deles. |
 | Altura nativa | Com altura própria de 36 px, mudar a altura nas configurações do Cinnamon para 48 é adotado no perfil, mantido ao desativar e ao reativar. |
-| Posição | Topo, esquerda, direita e base: cada um na sua borda, a 8 px, ajustado ao conteúdo e com integridade. De volta à base, o painel é o mesmo. ([captura vertical](../../.build/mint27-687/scripts/vert-ap.png)) |
+| Posição | Topo, esquerda, direita e base: cada um na sua borda, a 8 px, ajustado ao conteúdo e com integridade. De volta à base, o painel é o mesmo. (captura vertical (arquivo local `.build/mint27-687/scripts/vert-ap.png`)) |
 | Escala de texto | Com 1,25, o comprimento acompanha o conteúdo; ao voltar para 1,0, o painel volta. |
 
 **Observações:**

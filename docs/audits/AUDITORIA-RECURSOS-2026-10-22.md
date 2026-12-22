@@ -56,10 +56,10 @@ de 176 a 183 MiB nessa passagem, sem demonstrar um vazamento atribuível à exte
 
    **O que é:** o observador distingue movimento de janela e alterações mais
    amplas. O movimento já usa um caminho que verifica contato sem reconstruir
-   as decorações. Referências: [windowTracker.ts:44](../../src/windowTracker.ts:44),
-   [extension.ts:506](../../src/extension.ts:506),
-   [extension.ts:851](../../src/extension.ts:851) e
-   [panelSyncCoordinator.ts:151](../../src/panelSyncCoordinator.ts:151).
+   as decorações. Referências: [windowTracker.ts:44](../../src/windowTracker.ts#L44),
+   [extension.ts:506](../../src/extension.ts#L506),
+   [extension.ts:851](../../src/extension.ts#L851) e
+   [panelSyncCoordinator.ts:151](../../src/panelSyncCoordinator.ts#L151).
 
    **Problema:** `size-changed` de uma janela comum pede o mesmo conjunto amplo
    de trabalho usado para mudanças de estado. Na reprodução, 60 passos
@@ -82,7 +82,7 @@ de 176 a 183 MiB nessa passagem, sem demonstrar um vazamento atribuível à exte
 
    **O que é:** uma alteração nas preferências aplica o perfil imediatamente e
    faz uma reconciliação posterior para absorver a realocação nativa do Cinnamon.
-   Referência: [extension.ts:642](../../src/extension.ts:642).
+   Referência: [extension.ts:642](../../src/extension.ts#L642).
 
    **Problema:** a invalidação e as duas passagens são globais. Com dois painéis
    habilitados, mudar somente a opacidade do painel 1 processou estilos na ordem
@@ -100,9 +100,9 @@ de 176 a 183 MiB nessa passagem, sem demonstrar um vazamento atribuível à exte
 
    **O que é:** a rotina de animação também reposiciona marcadores e restaura o
    deslocamento dos ícones. Referências:
-   [styleEngine.ts:1004](../../src/styleEngine.ts:1004),
-   [styleEngine.ts:1564](../../src/styleEngine.ts:1564) e
-   [styleEngine.ts:1633](../../src/styleEngine.ts:1633).
+   [styleEngine.ts:1004](../../src/styleEngine.ts#L1004),
+   [styleEngine.ts:1564](../../src/styleEngine.ts#L1564) e
+   [styleEngine.ts:1633](../../src/styleEngine.ts#L1633).
 
    **Problema:** entrar e sair de um único botão chama essa rotina mesmo com a
    animação desativada. Com 20 botões, os dois eventos fizeram 40 visitas de
@@ -121,7 +121,7 @@ de 176 a 183 MiB nessa passagem, sem demonstrar um vazamento atribuível à exte
 
    **O que é:** a cor predominante do ícone pode alimentar indicadores e hover.
    Cores encontradas ficam em cache. Referência:
-   [styleEngine.ts:925](../../src/styleEngine.ts:925).
+   [styleEngine.ts:925](../../src/styleEngine.ts#L925).
 
    **Problema:** o cache guarda somente resultados positivos. Um ícone sem
    resultado faz uma nova busca GTK a cada atualização; na reprodução, 60
@@ -141,7 +141,7 @@ de 176 a 183 MiB nessa passagem, sem demonstrar um vazamento atribuível à exte
 
    **O que é:** o fundo acompanha o ícone e o Cairo mantém seu desenho dentro do
    contorno do painel. Referência:
-   [styleEngine.ts:1139](../../src/styleEngine.ts:1139).
+   [styleEngine.ts:1139](../../src/styleEngine.ts#L1139).
 
    **Problema:** qualquer mudança nas coordenadas relativas do recorte invalida
    o Canvas. Num caso válido com painel de 100 px e botão de 60 px inteiramente
@@ -162,8 +162,8 @@ de 176 a 183 MiB nessa passagem, sem demonstrar um vazamento atribuível à exte
 
    **O que é:** o menu detecta a presença de `gnome-system-monitor` antes de
    oferecer o atalho. Referências:
-   [extension.ts:964](../../src/extension.ts:964) e
-   [panelContextMenuIntegration.ts:52](../../src/panelContextMenuIntegration.ts:52).
+   [extension.ts:964](../../src/extension.ts#L964) e
+   [panelContextMenuIntegration.ts:52](../../src/panelContextMenuIntegration.ts#L52).
 
    **Problema:** a consulta ocorre antes do retorno que reconhece um menu já
    sincronizado. Na reprodução, 60 movimentos fizeram 60 buscas em `PATH`; na
@@ -181,7 +181,7 @@ de 176 a 183 MiB nessa passagem, sem demonstrar um vazamento atribuível à exte
 
    **O que é:** a rotina garante que os painéis tenham perfis válidos e mantém a
    migração de configurações antigas. Referência:
-   [extension.ts:773](../../src/extension.ts:773).
+   [extension.ts:773](../../src/extension.ts#L773).
 
    **Problema:** `_legacyPanelValues()` monta e normaliza todas as preferências
    mesmo quando todos os painéis já têm perfil. A reprodução de 120 consultas de
@@ -198,9 +198,9 @@ de 176 a 183 MiB nessa passagem, sem demonstrar um vazamento atribuível à exte
 
    **O que é:** o arquivo de diagnóstico também fornece o limite de raio à
    interface de configurações. Sua gravação já é assíncrona e agrupada a 400 ms.
-   Referências: [extension.ts:1040](../../src/extension.ts:1040),
-   [styleEngine.ts:159](../../src/styleEngine.ts:159) e
-   [diagnosticsWriter.ts:44](../../src/diagnosticsWriter.ts:44).
+   Referências: [extension.ts:1040](../../src/extension.ts#L1040),
+   [styleEngine.ts:159](../../src/styleEngine.ts#L159) e
+   [diagnosticsWriter.ts:44](../../src/diagnosticsWriter.ts#L44).
 
    **Problema:** cada snapshot percorre a árvore para recalcular o limite e
    inspeciona zonas/DND, mesmo se apenas os contadores de desempenho mudaram.
@@ -272,11 +272,11 @@ adicionais confirmam o trabalho atual descrito no relatório; são instrumentos
 de auditoria em `/tmp`, não testes permanentes que devem exigir a conservação
 desse desperdício depois de uma correção.
 
-Evidências temporárias: [reproduções](/tmp/ap-resource-audit/reproductions.json),
-[amostra com contadores internos](/tmp/ap-resource-audit/native-measurements.json),
-[contagem instrumentada](/tmp/ap-resource-audit/native-instrumented.json),
-[efeitos gráficos](/tmp/ap-resource-audit/effects-measurements.json) e
-[verificação final](/tmp/ap-resource-audit/final-verification.json).
+Evidências temporárias: reproduções (arquivo local `/tmp/ap-resource-audit/reproductions.json`),
+amostra com contadores internos (arquivo local `/tmp/ap-resource-audit/native-measurements.json`),
+contagem instrumentada (arquivo local `/tmp/ap-resource-audit/native-instrumented.json`),
+efeitos gráficos (arquivo local `/tmp/ap-resource-audit/effects-measurements.json`) e
+verificação final (arquivo local `/tmp/ap-resource-audit/final-verification.json`).
 
 O código e os efeitos temporariamente envolvidos foram restaurados. As janelas
 de teste e os observadores foram removidos, e os arquivos de preferências do

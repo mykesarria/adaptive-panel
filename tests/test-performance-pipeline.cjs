@@ -121,6 +121,8 @@ test('performance pipeline: indicator focus updates only buttons whose layout st
     const inventory=style._getReachableCurrentActors.bind(style);
     let inventories=0;
     style._getReachableCurrentActors=(...args)=>{inventories++;return inventory(...args);};
+    const search=style._findWindowItems.bind(style);
+    style._findWindowItems=(...args)=>{inventories++;return search(...args);};
     buttons[0].pseudos.delete('focus');
     buttons[1].pseudos.add('focus');
     e.globalObj.display.emit('notify::focus-window');
@@ -294,6 +296,8 @@ test('performance pipeline: style-changed during sync does not re-queue, and non
     e.ext._styleEngine.syncAllocation=(...args)=>{allocationSyncs++;return aSync(...args);};
     const getActors=e.ext._styleEngine._getReachableCurrentActors.bind(e.ext._styleEngine);
     e.ext._styleEngine._getReachableCurrentActors=(...args)=>{treeWalks++;return getActors(...args);};
+    const findItems=e.ext._styleEngine._findWindowItems.bind(e.ext._styleEngine);
+    e.ext._styleEngine._findWindowItems=(root,found,depth=0)=>{if(depth===0)treeWalks++;return findItems(root,found,depth);};
     const beforeWrites=e.ext._metrics.geometryWrites;
     zone.emit('allocation-changed');e.flush();
     assert.equal(styleSyncs,0,'allocation must skip full decoration');

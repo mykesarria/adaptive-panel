@@ -4,6 +4,15 @@ All notable changes to Adaptive Panel are documented here. The project follows S
 
 ## Unreleased
 
+## [3.6.1] - 2026-12-22
+
+- A new panel no longer starts with the look of a removed one. Cinnamon gives a new panel the lowest free ID, so it used to inherit the saved profile of the panel that had owned it (opacity, thickness, dock shape), even on another monitor or edge. Removing a panel now turns its profile off and keeps the values, so turning customization back on restores them. Moving a panel or unplugging its monitor changes nothing. This replaces the per-ID activation contract from phase 3.
+- Warn when the saved settings cannot be read. The extension already kept the file untouched and left every panel native, but it said nothing and logged "using defaults", which was not true.
+- Find window buttons in one walk that stops at each button, instead of listing every actor in the panel and testing each one. On an isolated Cinnamon 6.6.9 session the median cost fell 48% for content passes and 28% for style and window passes, with identical actor state in six profiles.
+- Paint window buttons of the classic `window-list` applet with the theme's own colour when they have rounded backgrounds and no indicators. St rejects a null inline style, the error was swallowed, and the focused button kept the indicator's blue. The same change removes the `cr_parser_new_from_buf` warnings logged each time the extension was enabled.
+- The installer now refuses a package without `nativeAutohideBridge.js`; before, it installed an extension that could not load.
+- Fix 1,259 documentation links that did not open on GitHub and add a check for broken links and local paths. See `docs/audits/AUDITORIA-CODIGO-3.6.0.md`.
+
 ## [3.6.0] - 2026-12-17
 
 - Fix a fit-to-content panel keeping a stale length while hidden by auto-hide. Clutter does not allocate a hidden panel, so an applet that changed width there (grow or shrink) only emitted `queue-relayout`, which was not observed: the wrong length lasted until something else triggered a sync. The panel zones now report relayout requests while hidden, debounced, writing only when the length really changed. Reproduced and verified live on Cinnamon 6.8.7 Wayland; regression in `tests/test-extension.js`.

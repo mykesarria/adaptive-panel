@@ -654,6 +654,12 @@ msgstr ""
 msgid "Panel %s%s · not found"
 msgstr ""
 
+msgid "Adaptive Panel could not read its settings"
+msgstr ""
+
+msgid "Panels keep the native Cinnamon look. The settings file was not changed. Restore a valid copy, then turn the extension off and on."
+msgstr ""
+
 msgid "Customize panel"
 msgstr ""
 

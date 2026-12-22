@@ -51,7 +51,7 @@ for (const name of ['install.sh', 'diagnose.sh']) {
 // diagnose.sh is also installed alongside the JavaScript by install.sh.
 const meta = JSON.parse(fs.readFileSync(path.join(stage, UUID, 'metadata.json'), 'utf8'));
 if (meta.version !== pkg.version || meta.uuid !== UUID) throw new Error('Version/UUID mismatch.');
-fs.writeFileSync(path.join(stage, 'BUILD.json'), JSON.stringify({version: pkg.version, compiler: `TypeScript ${ts.version}`, target: 'ES2020', runtime: 'Cinnamon/CJS', baseVersion: '3.5.3', license: 'GPL-3.0-or-later', sourceLanguage: 'en_US', translations, outputs}, null, 2) + '\n');
+fs.writeFileSync(path.join(stage, 'BUILD.json'), JSON.stringify({version: pkg.version, compiler: `TypeScript ${ts.version}`, target: 'ES2020', runtime: 'Cinnamon/CJS', baseVersion: '3.6.0', license: 'GPL-3.0-or-later', sourceLanguage: 'en_US', translations, outputs}, null, 2) + '\n');
 fs.rmSync(dist, {recursive: true, force: true});
 fs.renameSync(stage, dist);
 console.log(`OK build: dist/${UUID} (${pkg.version}, JavaScript; no Node runtime dependency)`);

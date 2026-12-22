@@ -82,6 +82,23 @@ def main():
             run(['bash', str(INSTALLER)], expected=1)
             print('OK installer refuses root/sudo')
 
+        # An incomplete download must stop before it replaces a working install.
+        runtime_files = sorted(file.name for file in source_root.iterdir() if file.is_file())
+        assert 'extension.js' in runtime_files
+        for name in runtime_files:
+            home = temp / 'incomplete' / name
+            home.mkdir(parents=True, mode=0o755)
+            broken = home / 'bundle'
+            shutil.copytree(bundle, broken)
+            (broken / UUID / name).unlink()
+            chown_tree(home, account)
+            command = ['env', f'HOME={home}', 'GSETTINGS_BACKEND=memory', 'bash', str(broken / 'install.sh')]
+            if os.geteuid() == 0:
+                command = ['runuser', '-u', account.pw_name, '--'] + command
+            assert name in run(command, expected=1), name
+            assert not (home / '.local/share/cinnamon/extensions' / UUID).exists(), name
+        print(f'OK incomplete package: each of the {len(runtime_files)} runtime files is required before installing')
+
         # Fresh install: no settings are invented; Cinnamon creates defaults on first use.
         home = temp / 'clean'
         home.mkdir(mode=0o755)

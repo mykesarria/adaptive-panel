@@ -197,7 +197,7 @@ independente não encontrou novo defeito nos patches. Defaults, schema, editor e
 catálogos não foram modificados nesta fase.
 
 A instalação foi feita com backup em
-`/home/myke/.local/state/adaptive-panel/backups/20261030-094159-kOWi3X` e recarga real.
+`~/.local/state/adaptive-panel/backups/20261030-094159-kOWi3X` e recarga real.
 Os 22 módulos JS instalados coincidem com `dist`. O checkpoint final encontrou
 cinco janelas reais/acompanhadas, zero referências obsoletas, 102 sinais, um painel
 original e a geometria desejada aplicada. Não havia janelas/globais de QA, timers
@@ -272,5 +272,5 @@ confirmou a aplicação da geometria antes do estilo. O perfil salvo foi conferi
 ao final. A cadência durante o movimento ficou perto de 30 FPS neste cenário.
 
 `npm test` passou, incluindo a regressão de geometria imediata, estilo adiado e
-cancelamento de callbacks antigos. [Dados brutos do teste local](.build/performance-audit/modern-overview-x11-2026-11-28.json)
+cancelamento de callbacks antigos. Dados brutos do teste local (arquivo local `.build/performance-audit/modern-overview-x11-2026-11-28.json`)
 

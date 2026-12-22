@@ -165,6 +165,8 @@ interface PanelLayerRecord {
     signals: { obj: Gjs.Actor; id: number }[];
 }
 
+// St rejects a null inline style and logs a critical for an empty one.
+const NO_INLINE_STYLE = " ";
 const PANEL_LAYER_NAME = "adaptive-panel-background";
 
 /**
@@ -228,8 +230,7 @@ class StyleEngine implements AP.StyleEngineInstance {
             const native = stage && St.ThemeNode ? St.ThemeNode.new(St.ThemeContext.get_for_stage(stage),
                 node.get_parent(), node.get_theme(), node.get_element_type(), node.get_element_id(),
                 node.get_element_classes().join(" "), node.get_pseudo_classes().join(" "),
-                // St rejects a null inline style; a panel without one is the native default.
-                this._nativeContainerStyle(actor, nativeStyle ?? null) ?? "", actor.get_important()) : node;
+                this._nativeContainerStyle(actor, nativeStyle ?? null) || NO_INLINE_STYLE, actor.get_important()) : node;
             const current = native.get_background_color();
             if (!(current.alpha === 0 && current.red === 0 && current.green === 0 && current.blue === 0)) {
                 color = { red: current.red, green: current.green, blue: current.blue };
@@ -960,7 +961,8 @@ class StyleEngine implements AP.StyleEngineInstance {
 
         for (const actor of reachable) {
             if (!this._actorAlive(actor)) continue;
-            if (this._isWindowListItem(actor)) {
+            const classes = this._actorClass(actor);
+            if (this._hasWindowItemClass(classes)) {
                 const hover = this._panelAppletHovers.get(actor);
                 if (hover) {
                     this._disconnectPanelAppletHover(hover);
@@ -980,7 +982,7 @@ class StyleEngine implements AP.StyleEngineInstance {
             }
             if (!this._isDesktopApplet(actor)) {
                 const uuid = actor._applet && actor._applet._uuid;
-                const item = this._actorClass(actor).split(/\s+/).includes("applet-box") &&
+                const item = classes.split(/\s+/).includes("applet-box") &&
                     uuid !== "grouped-window-list@cinnamon.org" && uuid !== "window-list@cinnamon.org";
                 const previous = item ? this._panelAppletStyles.get(actor) : undefined;
                 if (item && prefs.panelItemBackgroundRadius > 0) {
@@ -1254,8 +1256,28 @@ class StyleEngine implements AP.StyleEngineInstance {
     }
 
     private _isWindowListItem(actor: Gjs.Actor): boolean {
-        const classes = this._actorClass(actor).split(/\s+/);
-        return classes.includes("grouped-window-list-item-box") || classes.includes("window-list-item-box");
+        return this._hasWindowItemClass(this._actorClass(actor));
+    }
+
+    private _hasWindowItemClass(classes: string): boolean {
+        // Most actors have neither class; skip the split for them.
+        return classes.includes("window-list-item-box") && classes.split(/\s+/).some(name =>
+            name === "grouped-window-list-item-box" || name === "window-list-item-box");
+    }
+
+    // Window buttons at or below `root`; a button never contains another one.
+    // Nothing runs between these reads, so the children of a live actor are live
+    // too: only the buttons need the unmount and stage checks.
+    private _findWindowItems(root: Gjs.Actor, found: Set<Gjs.Actor>, depth = 0): void {
+        if (this._isWindowListItem(root)) {
+            if (this._windowItemAlive(root)) found.add(root);
+            return;
+        }
+        if (depth >= 12) return;
+        let children: Gjs.Actor[] = [];
+        try { children = root.get_children?.() ?? []; } catch (e) { return; }
+        for (const child of children)
+            this._findWindowItems(child, found, depth + 1);
     }
 
     private _isGroupedWindowListItem(actor: Gjs.Actor): boolean {
@@ -1699,7 +1721,7 @@ class StyleEngine implements AP.StyleEngineInstance {
             this._hasPseudo(record.actor, "hover"), this._hasPseudo(record.actor, "focus"), this._hasPseudo(record.actor, "active")]);
         if (!force && record.nativeState === nativeState)
             return false;
-        const nativeStyle = record.nativeStyle?.trim() ? record.nativeStyle : null;
+        const nativeStyle = record.nativeStyle?.trim() ? record.nativeStyle : NO_INLINE_STYLE;
         const previousColor = record.color, previousOpacity = record.opacity;
         try {
             const node = (record.actor as Gjs.StActor).get_theme_node();
@@ -2239,16 +2261,12 @@ class StyleEngine implements AP.StyleEngineInstance {
             this._restoreWindowIndicators(state.panelId);
             return;
         }
-        const reachable = this._getReachableCurrentActors(panel);
         const current = new Set<Gjs.Actor>();
         const position = panel.panelPosition === Panel.PanelLoc.top ? "top" :
             panel.panelPosition === Panel.PanelLoc.left ? "left" :
             panel.panelPosition === Panel.PanelLoc.right ? "right" : "bottom";
         // Collect applets before styling: a style/count change can destroy icons or markers.
-        for (const actor of reachable) {
-            if (this._windowItemAlive(actor) && this._isWindowListItem(actor))
-                current.add(actor);
-        }
+        if (state.actor && this._actorAlive(state.actor)) this._findWindowItems(state.actor, current);
         const backgroundPanel = this._backgroundPanels.get(state.panelId);
         if (backgroundPanel && !allocationOnly) backgroundPanel.side = this._applicationBackgroundSide(current);
         for (const actor of current) {

@@ -1,0 +1,176 @@
+# Auditoria de código do Adaptive Panel 3.6.0
+
+**21 e 22 de dezembro de 2026 · auditoria no commit `c947002` · correções na 3.6.1**
+
+A auditoria cobriu o código da 3.6.0: ciclo de vida, sinais e temporizadores, persistência e perfis, geometria, painel oculto, modo de edição, aparência, tela de configurações, instalador e compatibilidade com o Cinnamon 6.8.7 (Mint 27).
+
+Não apareceu falha crítica nem perda de dados. AUD-01, 02, 03, 05 e 06 foram corrigidos (o AUD-06 apareceu depois, nos testes em sessão real). AUD-04 foi mantido de propósito, com um número de uso real. A passada de estilo ficou mais leve.
+
+## Método e limites
+
+- Leitura de `src/` (exceto `i18n.ts`), `settingsPage.py`, `xappSettingsCompat.py`, `install.sh` e parte de `diagnose.sh`. O esquema foi cruzado por script com a tela e com o motor.
+- Reproduções com os mocks de `tests/test-extension.js`. Elas mostram a lógica da extensão, não o desenho real do Cinnamon.
+- Comparação com o JavaScript nativo do Cinnamon 6.6.9 (instalado) e 6.8.7 (cópia da auditoria Mint 27).
+- Leitura do diagnóstico da extensão no Dell Latitude 3440 (LMDE 7, 6.6.9, X11), sem mudar nada.
+- `npm test`: saída 0, 517 verificações.
+
+**Não foi verificado:** nada nas máquinas do laboratório (Mint 27 em Wayland e X11, AMD), a janela de configurações em uso, HiDPI em tela real (só leitura do código) e o crescimento de memória em recargas, que segue aberto desde a auditoria geral (GER-03).
+
+## Achados
+
+| ID | Prioridade | Achado | Como foi confirmado | Estado |
+| --- | --- | --- | --- | --- |
+| AUD-01 | P3 | Painel novo herda a personalização de um painel removido | `r3-panel-id-reuse.js` | **Corrigido** |
+| AUD-02 | P4 | Configuração recusada deixa a extensão parada sem avisar, e o log diz outra coisa | `r2-no-settings.js` | **Corrigido** |
+| AUD-03 | P4 | O instalador aceita um pacote sem `nativeAutohideBridge.js` | `r7-installer.sh` | **Corrigido** |
+| AUD-04 | P4 | Com o botão do mouse segurado sobre o painel, um ajuste pequeno vira uma passada completa | `r1-held-button.js` | Mantido |
+| AUD-05 | P3 antes de publicar | Links quebrados e um caminho local na documentação | varredura dos `.md` versionados | **Corrigido** |
+| AUD-06 | P4 | Cor nativa dos botões não é lida na lista de janelas clássica, e há um aviso no log a cada ativação | `nested/wl.py` e `nested/crit.py` | **Corrigido** |
+
+### AUD-01 · Painel novo herda o perfil do painel removido
+
+Os perfis são guardados pelo ID do painel. Ao remover um painel, o perfil continua salvo e habilitado. O Cinnamon dá ao próximo painel o menor ID livre (`addPanel` em `panel.js`), então ele pode receber o mesmo número.
+
+Na reprodução, o painel 2 tinha opacidade 0 e 90 px de altura. Depois de removido e de outro painel ser criado em outro monitor e posição, o novo nasceu transparente e com 90 px. A própria tela de configurações afirma, em comentário, que painéis novos começam nativos.
+
+O Cinnamon também reaproveita altura e ocultação pelo ID, portanto parte disso é esperada. A aparência e o formato de dock voltarem sozinhos é o que surpreende.
+
+**Correção:** quando um ID sai de `panels-enabled`, o perfil é desabilitado e os valores continuam salvos. Basta religar a personalização nesse painel para recuperá-los.
+
+- Mover o painel ou desligar o monitor não altera nada, porque o ID continua na lista.
+- Um perfil importado para um painel que ainda não existe continua habilitado, à espera dele.
+- Se a extensão estiver desligada no momento da remoção, a troca não é detectada.
+
+**Mudança de contrato:** a fase 3 tinha documentado a herança por ID como decisão, para não adivinhar a identidade de um painel. A primeira versão deste relatório não citava isso. A correção não adivinha: usa a remoção explícita feita pelo Cinnamon. O documento da fase 3 e o teste que fixava a regra foram atualizados.
+
+No Cinnamon 6.6.9 real isolado, com `removePanel` e `addPanel` nativos, a 3.6.0 falhou em 2 das 8 verificações (painel novo estilizado e com 70 px). A versão corrigida passou nas 8.
+
+### AUD-02 · Extensão parada sem aviso quando a configuração é recusada
+
+Um valor fora da faixa ou uma opção desconhecida no JSON faz a extensão recusar o arquivo inteiro. Isso é intencional e protege o arquivo: ele não é sobrescrito. Mas a extensão continua marcada como ativa, não faz nada e registra `using defaults`, embora nenhum padrão seja aplicado.
+
+Só acontece com arquivo editado à mão ou vindo de uma versão mais nova. Comparei com o atual as 18 variantes de esquema guardadas nos backups de instalação da 3.5.3: nenhuma atualização a partir delas cai nesse caso.
+
+**Correção:** a extensão mostra uma notificação por ativação, em português, inglês ou espanhol. O log diz que os painéis ficam nativos, e os dois erros de gravação que apareciam em seguida sumiram. No Cinnamon real isolado, com um valor inválido no arquivo, o aviso apareceu, o arquivo ficou intacto e a extensão voltou depois de restaurá-lo e religá-la.
+
+### AUD-03 · Lista de arquivos do instalador incompleta
+
+`install.sh` confere os módulos um a um e não inclui `nativeAutohideBridge.js`, que `extension.js` carrega ao iniciar. Um pacote sem ele é instalado com sucesso e depois não carrega.
+
+**Correção:** o arquivo entrou na lista. O teste do instalador agora remove cada um dos 27 arquivos do pacote, um por vez, e exige que a instalação pare antes de tocar no que já existe.
+
+### AUD-04 · Botão segurado sobre o painel
+
+Se algo muda enquanto o botão está pressionado sobre o painel (um applet que muda de largura, o foco), a extensão adia o trabalho e, ao soltar, reaplica tudo em todos os painéis (`deferSync` chama `syncAll(true)`). A reprodução mostra janelas relidas e geometria, estilo e reserva revisitados, sem nenhuma gravação.
+
+**Decisão: manter.** Em quase 2 horas de uso real no Dell, com 1.159 passadas, esse caminho rodou 0 vezes (`ownershipDeferrals`). A passada completa protege o arrastar e soltar de applets, área que já teve vários bugs. Mudar traria risco sem ganho mensurável.
+
+### AUD-05 · Documentação antes de ir para o GitHub
+
+- 1.211 links escritos a partir da raiz do repositório agora são relativos ao documento.
+- 16 links no formato `arquivo.ts:44`, que a auditoria não tinha contado, agora usam `#L44`.
+- 32 links para arquivos que só existem localmente viraram texto com o caminho da evidência.
+- O caminho `/home/…` em `PHASE-PERFORMANCE-AUDIT.md` virou `~`.
+
+`tests/test-release-engineering.py` passou a recusar links quebrados e caminhos pessoais na documentação.
+
+### AUD-06 · Cor nativa sem estilo próprio
+
+Para saber a cor que o tema daria a um elemento, a extensão cria um `St.ThemeNode` com o estilo original dele. Quando não há estilo original, o valor passado estava errado em dois lugares:
+
+- **Botões de janela:** ia `null`, que o St recusa com erro. O `catch` escondia a falha e a cor do tema nunca era lida. Com o applet `window-list`, cantos arredondados nos botões e indicadores desligados, o botão em foco ficava com `rgb(82,148,226)` a 34%, em vez de `rgb(225,225,225)` a 20%. A lista agrupada, padrão do Mint, sempre tem estilo próprio e não era afetada.
+- **Painel:** ia um texto vazio, que funciona, mas gera um par de avisos `St-CRITICAL cr_parser_new_from_buf` por painel personalizado a cada ativação.
+
+**Correção:** os dois passam um espaço, que o St aceita como "sem estilo". No Cinnamon 6.6.9 isolado, os avisos caíram a zero e a cor pintada ficou igual à do tema. Os mocks aceitavam `null` e texto vazio, por isso os testes não viam o erro. Agora recusam os dois.
+
+## Compatibilidade com o Mint 27 (Cinnamon 6.8.7)
+
+- Todos os métodos do painel que a extensão altera continuam existindo. O par `_calcBoxSizes` (6.6) e `_calculateBoxes` (6.8) já é tratado.
+- Os sinais `actor-added` e `actor-removed` continuam em uso no código nativo.
+- A ancoragem de menus continua valendo: o menu liga `on_paint` ao abrir, não ao ser criado.
+- **Observação, sem defeito:** o 6.8 já adia o ajuste de altura do painel (`_queueSetPanelHeight`), e a extensão adia mais 16 ms. Dá para dispensar o adiamento próprio no 6.8, mas não medi efeito visível e os testes ao vivo passaram.
+
+## Desempenho e leveza
+
+Leitura no Dell, com um painel em modo de barra inteira:
+
+| Medida | Valor |
+| --- | --- |
+| Passadas desde o carregamento | 790 |
+| Tempo total nelas | 8,1 s (Cinnamon com 1 h 28 min) |
+| Média e pior caso por passada | 10 ms e 98 ms |
+| Em 100 s de pouca atividade | 5 passadas, média de 12 ms |
+| Autocorreções e falhas de integridade | 0 e 0 |
+
+A frequência em repouso é baixa. O custo de cada passada era o ponto já registrado em `AUDITORIA-DESEMPENHO-MINT-27.md`: percorrer a árvore do painel mais de uma vez.
+
+### Otimização da passada de estilo
+
+O `styleEngine` respondia por mais de 90% de cada passada. Para achar os botões de janela, ele listava todos os atores do painel e testava cada um. Agora a busca para em cada botão, não entra nos atores internos dele e só confere o estado dos próprios botões. Nada fica guardado entre passadas, então não há risco de usar um ator antigo.
+
+Medição no Cinnamon 6.6.9 isolado, com dois painéis, 129 atores no principal, quase tudo ligado e processo fixo em um núcleo. São 150 amostras intercaladas por tipo, em quatro rodadas por versão, com os núcleos trocados (menor e maior mediana, em ms):
+
+| Passada | 3.6.0 | Agora | Redução |
+| --- | --- | --- | --- |
+| Conteúdo (a mais comum) | 1,74 a 2,02 | 0,85 a 1,21 | 48% |
+| Estilo | 3,36 a 3,84 | 2,35 a 2,94 | 28% |
+| Janelas | 3,50 a 3,90 | 2,47 a 3,01 | 28% |
+| Completa | 4,30 a 4,85 | 3,22 a 3,85 | 23% |
+
+Os valores são menores que os do Dell em uso porque ali o código roda poucas vezes e o núcleo varia. A comparação vale entre as colunas, não com a tabela anterior.
+
+A comparação ator por ator entre as duas versões, em 6 perfis, não achou nenhuma diferença de posição, estilo, recorte ou opacidade.
+
+Para manutenção: há cerca de cem blocos `catch` vazios em `src/`. A maioria protege contra atores destruídos, mas eles também escondem erros reais durante um diagnóstico.
+
+## O que foi conferido e está correto
+
+| Área | Verificação | Reprodução |
+| --- | --- | --- |
+| Ligar e desligar | 3 ciclos com quase tudo ligado: nenhum sinal ou temporizador sobrando; estilo, altura, ocultação e métodos nativos restaurados | `r5-teardown.js` |
+| Conexões duplicadas | 10 repetições de 8 eventos (tema, monitores, painéis, edição, Overview, áreas de trabalho, perfil, janela): contagem estável em 77 | `r6-duplicates.js` |
+| Painel oculto | Encosto e opacidade são recalculados quando o painel reaparece, fixo ou flutuante | `r4-hidden-contact.js` |
+| Modo de edição | Ligar já em edição, sair e desligar durante a edição | `r8-edit-and-disabled.js` |
+| Perfis | Editar um painel refaz só ele, mesmo com as chaves em outra ordem | `r9-one-panel-edit.js` |
+| Padrões | Esquema, tela e motor têm os mesmos campos e valores padrão | script sobre o esquema |
+
+## Validação das correções
+
+- `npm test` em partes paralelas: sem falhas, 528 linhas de verificação aprovadas.
+- Estresse com sementes: 48 rodadas de 240 passos. Shader, pacotes, pacote do Spices e instalador: sem falhas.
+- Cinnamon 6.6.9 real em Xephyr, com HOME, D-Bus e dconf próprios: 28 verificações de comportamento, sem falhas. Cobrem dock ajustado ao conteúdo e painel de 90%, ocultação automática e inteligente, conteúdo mudando com o painel escondido, modo de edição, Overview, Expo, troca de área de trabalho e 5 ciclos de desligar e ligar.
+
+### Sessão real do Dell (Cinnamon 6.6.9, X11)
+
+Feita em 22 de dezembro, depois de um login novo, com autorização do usuário e com as correções instaladas, exceto a do AUD-06. No fim, o dconf do Cinnamon e as configurações da extensão ficaram iguais ao backup.
+
+- **Painéis:** criados e removidos pelo Cinnamon no topo, na esquerda e na direita. O primeiro ainda veio com o dock antigo, porque o perfil 2 era de um painel removido antes da correção. Depois de removido, os seguintes nasceram nativos.
+- **Perfil do usuário e dock:** ocultação automática e inteligente, janela maximizada, modo de edição, Overview, Expo, troca de área de trabalho, abrir e fechar janelas. Sem falhas.
+- **Largura do dock:** em 237 amostras, sempre 68 px além do conteúdo. O CinnaMetrics muda de largura com os números, e o dock acompanha.
+- **Desligar e ligar:** 3 vezes. Mesma posição, mesmos sinais e a mesma memória do processo (311 MB).
+- **Em repouso:** 3 passadas em 20 s, 0,13% de um núcleo.
+
+Tempo por passada no painel real, com 182 atores, alternando a busca antiga e a nova na mesma sessão (mediana de 110 amostras, em ms):
+
+| Passada | Busca antiga | Busca nova | Redução |
+| --- | --- | --- | --- |
+| Conteúdo | 4,61 | 2,76 | 40% |
+| Estilo | 5,99 | 4,60 | 23% |
+| Janelas | 5,59 | 4,62 | 17% |
+| Completa | 5,69 | 4,45 | 22% |
+
+**Continua sem verificação:** Cinnamon 6.8.7 em Wayland com estas correções, dois monitores, arrastar applets com o mouse nesta rodada, e o AUD-06 na sessão do Dell.
+
+## Reproduzir
+
+Os scripts estão em `.build/audit-3.6.0/` (fora do Git). Depois de `npm run build`:
+
+```bash
+node .build/audit-3.6.0/r3-panel-id-reuse.js
+```
+
+As sessões isoladas ficam em `.build/audit-3.6.0/nested/`:
+
+```bash
+.build/audit-3.6.0/nested/round.sh "$PWD/dist/adaptive-panel@mykesarria" teste
+```

@@ -1,4 +1,4 @@
-# Adaptive Panel 3.6.0 - validacao
+# Adaptive Panel 3.6.1 - validacao
 
 ## Linux Mint 27 beta
 

@@ -232,6 +232,7 @@ declare namespace Gjs {
     }
     interface Main {
         getPanels(): Panel[];
+        warningNotify?(title: string, details: string): void;
         layoutManager: LayoutManager;
         themeManager: SignalEmitter;
         chromeRaiseManager?: { isPanelRaised?(panel: Panel): boolean };
