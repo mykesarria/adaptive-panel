@@ -67,10 +67,10 @@ PYCFG
 else
     echo "arquivo de configuracao ainda nao criado"
 fi
-if command -v gnome-system-monitor >/dev/null 2>&1; then
-    echo "  gnome-system-monitor: disponivel ($(command -v gnome-system-monitor))"
+if process_manager="$(command -v superlight || command -v gnome-system-monitor)"; then
+    echo "  gerenciador de processos: disponivel (${process_manager})"
 else
-    echo "  gnome-system-monitor: nao encontrado; atalho oculto"
+    echo "  gerenciador de processos: superlight e gnome-system-monitor nao encontrados; atalho oculto"
 fi
 
 section "Politica nativa do painel"

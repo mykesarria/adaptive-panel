@@ -859,7 +859,7 @@
     "type": "switch",
     "default": true,
     "description": "Show “Open Process Manager” shortcut",
-    "tooltip": "Shows a shortcut to GNOME System Monitor in the context menu of all panels when the application is installed."
+    "tooltip": "Shows a shortcut to the system's process manager (Superlight or GNOME System Monitor) in the context menu of all panels when it is installed."
   },
   "info-opacity": {
     "type": "label",

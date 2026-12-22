@@ -187,8 +187,8 @@ msgstr "Permitir ventanas detrás del panel"
 msgid "Show “Open Process Manager” shortcut"
 msgstr "Mostrar el acceso directo “Abrir gestor de procesos”"
 
-msgid "Shows a shortcut to GNOME System Monitor in the context menu of all panels when the application is installed."
-msgstr "Muestra un acceso directo a GNOME System Monitor en el menú contextual de todos los paneles cuando la aplicación esté instalada."
+msgid "Shows a shortcut to the system's process manager (Superlight or GNOME System Monitor) in the context menu of all panels when it is installed."
+msgstr "Muestra en el menú contextual de todos los paneles un acceso directo al administrador de procesos del sistema (Superlight o Monitor del sistema de GNOME) cuando está instalado."
 
 msgid "0% = transparent; 100% = opaque. Adaptive opacity uses the value above when a window touches the panel. In fullscreen, panel visibility remains under native Cinnamon control."
 msgstr "0% = transparente; 100% = opaco. La opacidad adaptativa usa el valor anterior cuando una ventana toca el panel. En pantalla completa, la visibilidad del panel permanece bajo el control nativo de Cinnamon."

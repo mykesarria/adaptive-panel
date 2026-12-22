@@ -10,6 +10,7 @@ Adaptive Panel é uma extensão event-driven para Cinnamon com perfis por painel
 - Um dock ajustado ao conteúdo agora encolhe quando um applet do centro diminui.
 - Um painel movido durante o modo de edição assume o tamanho certo na hora, sem cobrir o vizinho.
 - No Wayland, um dock flutuante volta a se esconder quando o mouse sai pelo vão junto à borda da tela.
+- “Abrir gerenciador de Processos” funciona no Linux Mint 27, com o novo monitor do sistema, o Superlight.
 - **Mais leve:** num painel real, a atualização mais comum leva cerca de 40% menos tempo.
 
 Detalhes em `CHANGELOG.md` e em `docs/audits/AUDITORIA-CODIGO-3.6.0.md`.

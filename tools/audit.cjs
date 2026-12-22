@@ -541,11 +541,11 @@ if (!extensionSource.includes('setValue("selected-panel-id", panelId)'))
 if (!failures)
     ok('2.22 native panel context-menu shortcut remains additive, panel-specific and private-API isolated');
 
-// 2.25/3.2: GNOME System Monitor is launched without a shell, can be toggled
+// 2.25/3.2: the process manager (Superlight or GNOME System Monitor) is launched without a shell, can be toggled
 // globally, is hidden when the executable is unavailable, and is indexed in
 // PopupMenu's menu-item domain. Raw box children are not equivalent because
 // submenus contribute extra actors.
-for (const token of ['_("Open Process Manager")', 'PROCESS_EXECUTABLE = "gnome-system-monitor"', 'Util.spawn([PROCESS_EXECUTABLE])', 'showProcessManager()', 'GLib.find_program_in_path(PROCESS_EXECUTABLE)', 'getPanelContextMenuInsertPositionBeforeLast(menu)', 'menu.addMenuItem(processItem']) {
+for (const token of ['_("Open Process Manager")', 'PROCESS_COMMANDS = [["superlight", "--page=processes"], ["gnome-system-monitor"]]', 'Util.spawn(command)', 'showProcessManager()', 'GLib.find_program_in_path(command[0]', 'getPanelContextMenuInsertPositionBeforeLast(menu)', 'menu.addMenuItem(processItem']) {
     if (!panelContextMenuSource.includes(token))
         fail(`3.2 process-manager menu integration missing: ${token}`);
 }

@@ -212,8 +212,8 @@ test('performance pipeline: lightweight menu checks retire replaced/removed menu
     e.imports.gi.GLib.find_program_in_path=(...args)=>{lookups++;return original(...args);};
     const retired=[...oldSignals._signals.values()].find(signal=>signal.name==='open-state-changed').cb;
     e.setProgramAvailable('gnome-system-monitor',false);oldMenu.emit('open-state-changed',true);
-    assert.equal(oldMenu.items.some(item=>item.label==='Open Process Manager'),false);assert.equal(lookups,1);
-    retired(oldMenu,true);assert.equal(lookups,1,'a disconnected callback cannot revalidate the successor record');
+    assert.equal(oldMenu.items.some(item=>item.label==='Open Process Manager'),false);assert.equal(lookups,2,'one lookup per known process manager');
+    retired(oldMenu,true);assert.equal(lookups,2,'a disconnected callback cannot revalidate the successor record');
     e.setProgramAvailable('gnome-system-monitor',true);oldMenu.emit('open-state-changed',true);
     assert.equal(oldMenu.items.some(item=>item.label==='Open Process Manager'),true);
     const nextMenu=new oldMenu.constructor(),nextSignals=menuSignals(nextMenu);e.panel._context_menu=nextMenu;

@@ -15,7 +15,8 @@ const SETTINGS_ICON = "xsi-cog";
 const SETTINGS_FALLBACK_ICON = "preferences-system-symbolic";
 const PROCESS_LABEL = _("Open Process Manager");
 const PROCESS_ICON = "utilities-system-monitor";
-const PROCESS_EXECUTABLE = "gnome-system-monitor";
+// Linux Mint 27 replaced GNOME System Monitor with Superlight; earlier releases and LMDE ship the GNOME one.
+const PROCESS_COMMANDS = [["superlight", "--page=processes"], ["gnome-system-monitor"]];
 
 function resolveSettingsIcon(): string {
     try {
@@ -67,7 +68,7 @@ class PanelContextMenuIntegration implements AP.PanelContextMenuIntegrationInsta
             !this._isItemDestroyed(existing.settingsItem) &&
             (!existing.processItem || !this._isItemDestroyed(existing.processItem)))
             return true;
-        const showProcessManager = this._options.showProcessManager() && this._processManagerAvailable();
+        const showProcessManager = this._options.showProcessManager() && !!this._processManagerCommand();
         const processItemAlive = !!(existing && existing.processItem && !this._isItemDestroyed(existing.processItem));
         if (existing && existing.menu === menu &&
             !this._isItemDestroyed(existing.settingsItem) &&
@@ -94,8 +95,9 @@ class PanelContextMenuIntegration implements AP.PanelContextMenuIntegrationInsta
                 processItem = new PopupMenu.PopupIconMenuItem(PROCESS_LABEL, PROCESS_ICON, St.IconType.SYMBOLIC);
                 this._options.signals.connect(processItem, "destroy", () => { this._destroyedItems.add(processItem!); }, group);
                 this._options.signals.connect(processItem, "activate", () => {
-                    try { Util.spawn([PROCESS_EXECUTABLE]); }
-                    catch (e) { this._options.onError(`could not open GNOME System Monitor from panel menu: ${String(e)}`); }
+                    const command = this._processManagerCommand();
+                    try { if (command) Util.spawn(command); }
+                    catch (e) { this._options.onError(`could not open the process manager from panel menu: ${String(e)}`); }
                 }, group);
                 const beforeLast = CinnamonAdapter.getPanelContextMenuInsertPositionBeforeLast(menu);
                 menu.addMenuItem(processItem, beforeLast === null ? undefined : beforeLast);
@@ -142,11 +144,11 @@ class PanelContextMenuIntegration implements AP.PanelContextMenuIntegrationInsta
             this.forget(key);
     }
 
-    private _processManagerAvailable(): boolean {
+    private _processManagerCommand(): string[] | null {
         try {
-            return !!GLib.find_program_in_path(PROCESS_EXECUTABLE);
+            return PROCESS_COMMANDS.find(command => !!GLib.find_program_in_path(command[0]!)) ?? null;
         } catch (e) {
-            return false;
+            return null;
         }
     }
 

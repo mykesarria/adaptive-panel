@@ -423,7 +423,7 @@ msgstr ""
 msgid "Show “Open Process Manager” shortcut"
 msgstr ""
 
-msgid "Shows a shortcut to GNOME System Monitor in the context menu of all panels when the application is installed."
+msgid "Shows a shortcut to the system's process manager (Superlight or GNOME System Monitor) in the context menu of all panels when it is installed."
 msgstr ""
 
 msgid "0% = transparent; 100% = opaque. Adaptive opacity uses the value above when a window touches the panel. In fullscreen, panel visibility remains under native Cinnamon control."

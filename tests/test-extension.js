@@ -751,6 +751,23 @@ test('2.25 process manager panel shortcut can be disabled and re-enabled globall
     }
     e.ext.disable();
 });
+test('process manager shortcut opens Superlight, the Linux Mint 27 monitor, and falls back to GNOME System Monitor',()=>{
+    const item=e=>e.panel._context_menu.items.find(x=>x&&x.label==='Open Process Manager');
+    const e=environment();
+    e.setProgramAvailable('gnome-system-monitor',false);
+    e.setProgramAvailable('superlight',true);
+    e.ext.enable();
+    assert.ok(item(e),'Linux Mint 27 ships only Superlight: the shortcut must stay visible');
+    item(e).activate();
+    assert.deepEqual(e.spawnedArgv.at(-1),['superlight','--page=processes']);
+    e.setProgramAvailable('gnome-system-monitor',true);
+    item(e).activate();
+    assert.deepEqual(e.spawnedArgv.at(-1),['superlight','--page=processes'],'the system monitor wins when both are installed');
+    e.setProgramAvailable('superlight',false);
+    item(e).activate();
+    assert.deepEqual(e.spawnedArgv.at(-1),['gnome-system-monitor'],'the click uses what is installed now');
+});
+
 test('3.2 process manager shortcut is hidden cleanly when gnome-system-monitor is unavailable',()=>{
     const e=environment();
     e.setProgramAvailable('gnome-system-monitor',false);
