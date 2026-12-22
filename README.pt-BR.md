@@ -9,6 +9,7 @@ Adaptive Panel é uma extensão event-driven para Cinnamon com perfis por painel
 - Os botões da Lista de janelas clássica usam a cor do tema quando têm fundo arredondado e indicadores desligados.
 - Um dock ajustado ao conteúdo agora encolhe quando um applet do centro diminui.
 - Um painel movido durante o modo de edição assume o tamanho certo na hora, sem cobrir o vizinho.
+- No Wayland, um dock flutuante volta a se esconder quando o mouse sai pelo vão junto à borda da tela.
 - **Mais leve:** num painel real, a atualização mais comum leva cerca de 40% menos tempo.
 
 Detalhes em `CHANGELOG.md` e em `docs/audits/AUDITORIA-CODIGO-3.6.0.md`.

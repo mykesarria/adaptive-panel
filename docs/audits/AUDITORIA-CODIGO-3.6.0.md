@@ -4,7 +4,7 @@
 
 A auditoria cobriu o código da 3.6.0: ciclo de vida, sinais e temporizadores, persistência e perfis, geometria, painel oculto, modo de edição, aparência, tela de configurações, instalador e compatibilidade com o Cinnamon 6.8.7 (Mint 27).
 
-Não apareceu falha crítica nem perda de dados. AUD-01, 02, 03, 05 e 06 foram corrigidos (o AUD-06 apareceu depois, nos testes em sessão real). O QA de 22 de dezembro achou mais três, AUD-07 a 09, também corrigidos. AUD-04 foi mantido de propósito, com um número de uso real. A passada de estilo ficou mais leve.
+Não apareceu falha crítica nem perda de dados. AUD-01, 02, 03, 05 e 06 foram corrigidos (o AUD-06 apareceu depois, nos testes em sessão real). O QA de 22 de dezembro achou mais quatro, AUD-07 a 10, também corrigidos. AUD-04 foi mantido de propósito, com um número de uso real. A passada de estilo ficou mais leve.
 
 ## Método e limites
 
@@ -29,6 +29,7 @@ Não apareceu falha crítica nem perda de dados. AUD-01, 02, 03, 05 e 06 foram c
 | AUD-07 | P3 | O dock ajustado ao conteúdo não encolhe quando um applet do centro diminui | `qa/p13.py` e `qa/p14.py` | **Corrigido** |
 | AUD-08 | P3 | Painel movido no modo de edição fica no tamanho nativo e pode cobrir o vizinho | `qa/p10.py` | **Corrigido** |
 | AUD-09 | P4 | A extensão ainda lê elementos de um painel removido, com avisos no log | `qa/qa4.py` | **Corrigido** |
+| AUD-10 | P3 | No Wayland, o dock flutuante não se esconde quando o mouse sai pelo vão junto à borda | `qa/m27/qa27.py gap` | **Corrigido** |
 
 ### AUD-01 · Painel novo herda o perfil do painel removido
 
@@ -99,6 +100,12 @@ A atualização depois de mover um painel esperava o fim da edição. Até lá, 
 ### AUD-09 · Elementos de um painel removido
 
 Um temporizador nativo de ocultar ou mostrar podia disparar depois da remoção e passar pela nossa ponte, que mexia em zonas já destruídas. A passada de estilo também lia applets que já tinham saído do painel. Nada quebrava, mas o St registrava avisos `already disposed`. Os dois acessos acabaram. Nas sessões aleatórias ainda há avisos desse tipo, mas as pilhas deles passam só por arquivos do Cinnamon, como `popupMenu.js`. Um roteiro curto de mover, criar e remover painéis não os provocou nem com a extensão ligada, nem desligada (`qa/p30.py`). Por isso não dá para afirmar que ocorreriam sem ela.
+
+### AUD-10 · Dock que não se esconde no Wayland
+
+Entre um dock flutuante e a borda da tela há um vão, que conta como parte do dock. Esse vão não é um elemento da tela, então o Clutter não avisa quando o mouse sai dele. A extensão já vigiava o ponteiro nesse trecho, a cada 80 ms, mas só no X11. No Wayland, quem passava do dock para o vão e saía dali deixava o dock visível, na ocultação automática e na inteligente, até tocar nele de novo.
+
+**Correção:** o vigia vale nos dois. Ele só existe enquanto o mouse está no vão. No Mint 27, o caso falhava em 2 de 6 trajetos do mouse e passou nos 6 depois da correção.
 
 ## Compatibilidade com o Mint 27 (Cinnamon 6.8.7)
 
@@ -201,11 +208,27 @@ No fim do teste na sessão real, o dconf do Cinnamon e as configurações da ext
 
 **Repetição com as correções:** depois de instalar o commit `c79a7c1` e reiniciar o Cinnamon, `qa7.py` rodou de novo na sessão real do Dell. As partes A e B deram 33/33. A parte nova, D, deu 11/11: o dock seguiu o applet do centro em 13 de 13 mudanças (AUD-07), assumiu o tamanho certo nos quatro lados durante a edição (AUD-08) e foi removido três vezes durante a ocultação sem avisos no log (AUD-09).
 
+### QA no Mint 27 em Wayland (22 de dezembro)
+
+Máquina real, Cinnamon 6.8.7, uma tela de 1366×768, com a versão que inclui AUD-07 a 10. O mouse foi simulado por um dispositivo virtual do Clutter. O painel do usuário não foi movido.
+
+| Parte de `m27/qa27.py` | O que cobre | Resultado |
+| --- | --- | --- |
+| `fix`, `vert` | AUD-07 com dock horizontal e vertical (26 de 26 mudanças), AUD-08 em três lados, AUD-09 três vezes | 13/13 |
+| `use` | Dock em cima e barra embaixo, janelas maximizadas e arrastadas, ocultação inteligente | 14/14 |
+| `move` | Mover o dock clicando no destino, ocultação em cada lado, applet arrastado entre docks, Overview e Expo | 19/19 |
+| `gap` | Saída do mouse pelo vão, em seis trajetos | 7/7 |
+| `press` | Ícone arrastado para fora do dock | 4/4 |
+
+Nenhum erro no log. No fim, o dconf do Cinnamon e as configurações da extensão ficaram iguais ao backup.
+
+O dispositivo virtual não inicia o arraste de uma janela Wayland nativa, nem com a extensão desligada. Por isso o arraste usou uma janela Xwayland, e a janela Wayland foi movida pelo próprio Cinnamon.
+
 **Limite conhecido:** um painel vertical com a personalização desligada fica com o retângulo do Cinnamon, que não conta a margem de um dock flutuante. Se o dock ocupar quase toda a largura, os dois se cobrem no canto pela altura da margem (8 px no teste). Com a personalização ligada no painel vertical, isso não acontece.
 
 **Observação em aberto:** em uma execução, um dock escondido na borda entre dois monitores deixou o fundo vazio na tela. Não se repetiu em mais de 300 verificações, inclusive em sessões recém-iniciadas. A causa não foi encontrada.
 
-**Continua sem verificação:** Cinnamon 6.8.7 em Wayland com estas correções, AUD-06 na sessão do Dell, e desconectar um monitor de verdade.
+**Continua sem verificação:** AUD-06 na sessão do Dell, dois monitores no Cinnamon 6.8.7, o PC AMD, e desconectar um monitor de verdade.
 
 ## Reproduzir
 

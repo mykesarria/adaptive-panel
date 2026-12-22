@@ -32,7 +32,7 @@ class SignalManager {
     }
 }
 
-function environment(stock = false, own = false, shellViews = false) {
+function environment(stock = false, own = false, shellViews = false, wayland = false) {
     let frameReads = 0;
     const focus = Object.assign(new SignalObject(), {get_monitor:()=>0, get_window_type:()=>0,
         get_frame_rect:()=>{frameReads++;return {x:10,y:1005,width:100,height:10};}});
@@ -108,7 +108,7 @@ function environment(stock = false, own = false, shellViews = false) {
             ui:{main:shell,dnd:{isDragging:()=>false}}}
     });
     vm.runInNewContext(fs.readFileSync(path.join(root,'nativeAutohideBridge.js'),'utf8'), {
-        module,global,imports:{gi:{Meta:{WindowType:{DESKTOP:4},is_wayland_compositor:()=>false}},
+        module,global,imports:{gi:{Meta:{WindowType:{DESKTOP:4},is_wayland_compositor:()=>wayland}},
             mainloop:{timeout_add(_interval,callback){timers.set(++timerId,callback);return timerId;},
                 source_remove(id){timers.delete(id);}},...(shellViews ? {ui:{main:shell}} : {})},require:()=>adapter.exports
     });
@@ -266,13 +266,14 @@ for (const stock of stockAvailable ? [false,true] : [false]) {
     assert.equal(actor.translation_y,0);
     bridge.restore(panel);
 }
-{
-    const e=environment(), {panel,bridge,timers}=e;
+// The gap is not an actor on either backend, so neither one emits a leave from it.
+for (const wayland of [false,true]) {
+    const e=environment(false,false,false,wayland), {panel,bridge,timers}=e;
     Object.assign(panel.actor,{x:0,y:1000,width:1920,height:40,translation_x:0,translation_y:0});
     bridge.sync(panel,e.state,e.prefs);
     e.setPointer([400,1079]);
     panel._updatePanelVisibility();
-    assert.equal(panel._shouldShow,true);assert.equal(timers.size,1,'only the click-through gap schedules a pointer watch');
+    assert.equal(panel._shouldShow,true);assert.equal(timers.size,1,`only the click-through gap schedules a pointer watch (wayland=${wayland})`);
     panel._updatePanelVisibility();assert.equal(timers.size,1);
     const [id,tick]=[...timers][0];
     assert.equal(tick(),true);

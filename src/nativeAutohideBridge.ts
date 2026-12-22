@@ -413,8 +413,8 @@ class NativeAutohideBridge implements AP.NativeAutohideBridgeInstance {
             return;
         }
         const readPointer = global.get_pointer;
-        if (record.gapWatch || !readPointer || Meta.is_wayland_compositor?.() !== false) return;
-        // X11 cannot dispatch a leave from the click-through gap around a floating dock.
+        if (record.gapWatch || !readPointer) return;
+        // The gap around a floating dock is not an actor: no leave comes from it on X11 or Wayland.
         const id = Mainloop.timeout_add(80, () => {
             if (record.gapWatch !== id) return false;
             const actor = panel.actor;
