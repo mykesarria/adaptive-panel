@@ -28,6 +28,10 @@ function clamp(value: unknown, fallback: number, min: number, max: number): numb
 class PanelHeightManager implements AP.PanelHeightManagerInstance {
     private _options: AP.PanelHeightManagerOptions;
     private _writing = false;
+    // Saving waits for the disk. While a thickness moves, the exact record stays here
+    // and the journal only says "moving" (pending equal to applied: any height is ours).
+    private _unsaved: string | null = null;
+    private _flushQueued = false;
 
     constructor(options: AP.PanelHeightManagerOptions) {
         this._options = options;
@@ -70,7 +74,7 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
 
     private _readEntries(): Record<string, NativeHeightEntry> | null {
         try {
-            const raw = this._options.readJournal();
+            const raw = this._unsaved ?? this._options.readJournal();
             if (typeof raw !== "string")
                 throw new Error("invalid native panel thickness journal");
             const parsed = JSON.parse(raw || "{}");
@@ -87,6 +91,11 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
             this._options.onError(`could not read native panel thickness journal: ${String(e)}`);
             return null;
         }
+    }
+
+    private _owns(entry: NativeHeightOwnership, current: string | null): boolean {
+        return current === entry.applied || current === entry.pending ||
+            (entry.applied === entry.pending && current !== null);
     }
 
     getNativeThickness(panel: Gjs.Panel, fallback = 40): number {
@@ -113,20 +122,26 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
         const persisted = Object.prototype.hasOwnProperty.call(entries, panelId) ? entries[panelId] : undefined;
         const owned = persisted !== null && typeof persisted === "object" ? persisted : null;
         let original = persisted === undefined ? current : this._originalEntry(persisted);
-        if (owned && current !== owned.applied && current !== owned.pending)
+        const ours = !!owned && this._owns(owned, current);
+        if (owned && !ours)
             original = current;
-        const ours = !!owned && (current === owned.applied || current === owned.pending);
+        const settled = { original, applied: wanted };
         // Legacy recovery stays intact until a successful native write establishes ownership.
-        const next: NativeHeightEntry = persisted !== undefined && !owned ? persisted :
-            ours && current !== wanted ? { original, applied: current!, pending: wanted } : { original, applied: wanted };
-        // Record both sides of an owned height transition before changing native settings.
-        if (!this._setPersistedNativeHeightEntry(panelId, next))
+        const next: NativeHeightEntry = persisted !== undefined && !owned ? persisted : settled;
+        const moving = ours && current !== wanted;
+        // Record an owned height before changing native settings. A height that is
+        // already in place needs no protection, so its record can wait.
+        if (moving ? !this._journalMoving(panelId, { original, applied: current!, pending: current! }) :
+            !(owned && current === wanted) && !this._setPersistedNativeHeightEntry(panelId, next))
             return;
         state.originalHeightEntry = original;
         if (current !== wanted && !this._setPanelHeightEntry(panel, value))
             return;
         state.heightApplied = true;
-        this._setPersistedNativeHeightEntry(panelId, { original, applied: wanted });
+        if (owned)
+            this._deferEntry(panelId, settled);
+        else
+            this._setPersistedNativeHeightEntry(panelId, settled);
     }
 
     /**
@@ -140,7 +155,7 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
         if (!persisted || typeof persisted !== "object")
             return null;
         const current = this._getPanelHeightEntry(panel);
-        if (current === null || current === persisted.applied || current === persisted.pending ||
+        if (current === null || this._owns(persisted, current) ||
             !this._validBaseline(panelId, current))
             return null;
         return Math.round(clamp(Number(current.split(":")[1]), 48, 20, 120));
@@ -166,7 +181,7 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
         const current = global.settings.get_strv("panels-height");
         const currentEntry = current.find(entry => entry.split(":")[0] === panelId) ?? null;
         // A divergent native value belongs to its external writer, not this journal.
-        if (!owned || currentEntry === owned.applied || currentEntry === owned.pending) {
+        if (!owned || this._owns(owned, currentEntry)) {
             const values = current.filter(entry => entry.split(":")[0] !== panelId);
             if (currentEntry !== null && original !== null && original !== undefined)
                 values.push(original);
@@ -185,15 +200,49 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
 
     private _writeBaselines(values: Record<string, NativeHeightEntry>): boolean {
         const raw = JSON.stringify(values);
-        if (raw === this._options.readJournal())
-            return true;
         try {
-            this._options.writeJournal(raw);
+            if (raw !== this._options.readJournal())
+                this._options.writeJournal(raw);
+            this._unsaved = null;
             return true;
         } catch (e) {
             this._options.onError(`could not persist native panel thickness baseline: ${String(e)}`);
             return false;
         }
+    }
+
+    private _journalMoving(key: string, moving: NativeHeightOwnership): boolean {
+        const exact = this._readEntries();
+        if (!exact)
+            return false;
+        if (this._unsaved !== null) {
+            try {
+                const saved = JSON.parse(this._options.readJournal())[key];
+                if (saved.applied === saved.pending && saved.original === moving.original)
+                    return true;
+            } catch (e) { }
+        }
+        return this._writeBaselines({ ...exact, [key]: moving });
+    }
+
+    private _deferEntry(key: string, value: NativeHeightOwnership): void {
+        const entries = this._readEntries();
+        if (!entries)
+            return;
+        const raw = JSON.stringify({ ...entries, [key]: value });
+        if (raw === (this._unsaved ?? this._options.readJournal()) && (this._unsaved === null || this._flushQueued))
+            return;
+        this._unsaved = raw;
+        this._flushQueued = true;
+        this._options.deferJournal();
+    }
+
+    /** Save the record of heights that stopped moving. */
+    flush(): void {
+        this._flushQueued = false;
+        const entries = this._unsaved === null ? null : this._readEntries();
+        if (entries)
+            this._writeBaselines(entries);
     }
 
     private _setPersistedNativeHeightEntry(key: string, value: NativeHeightEntry | undefined): boolean {

@@ -76,6 +76,7 @@ declare namespace Gjs {
         remove_clip(): void;
         queue_relayout?(): void;
         queue_redraw?(): void;
+        get_paint_volume?(): { get_origin?(): { x: number; y: number } | null } | null;
         destroy(): void;
         is_destroyed?(): boolean;
         get_effect(name: string): Effect | null;
@@ -311,7 +312,12 @@ declare namespace Gjs {
         PRIORITY_DEFAULT: number;
     }
     interface PaintContext { get_framebuffer?(): Framebuffer | null; }
-    interface Framebuffer { get_modelview_matrix?(): unknown; }
+    interface Framebuffer {
+        get_modelview_matrix?(): unknown;
+        push_matrix?(): void;
+        translate?(x: number, y: number, z: number): void;
+        pop_matrix?(): void;
+    }
     interface Effect { get_actor(): Actor | null; queue_repaint(): void; }
     /** GI virtual methods accept the context plus version-specific flags. */
     class GLSLEffect implements Effect {
@@ -323,6 +329,7 @@ declare namespace Gjs {
         get_actor(): Actor | null;
         get_target_size?(): [boolean, number, number];
         get_target_rect?(): unknown;
+        vfunc_pre_paint(...args: unknown[]): boolean;
         vfunc_paint(...args: unknown[]): unknown;
         vfunc_paint_target(...args: unknown[]): void;
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const Main = imports.ui.main;
+const Mainloop = imports.mainloop;
 const GLib = imports.gi.GLib;
 const Gtk = imports.gi.Gtk;
 const Panel = imports.ui.panel;
@@ -32,6 +33,7 @@ const _ = I18n._;
 
 const UUID = "adaptive-panel@mykesarria";
 const DIAGNOSTICS_WRITE_DELAY_MS = 400;
+const DEFERRED_SAVE_DELAY_MS = 500;
 const DIAGNOSTICS_INTERFACE = `<node><interface name="org.Cinnamon.AdaptivePanel">
     <method name="GetDiagnostics"><arg type="s" direction="out"/></method>
     <method name="GetApplicationRadiusLimit"><arg type="s" direction="in"/><arg type="d" direction="out"/></method>
@@ -216,6 +218,8 @@ AdaptivePanel.prototype = {
         this._profilesDoc = PanelProfiles.emptyDocument();
         this._normalizedProfiles = new WeakMap<AP.PanelProfile, AP.PanelProfile>();
         this._writingProfiles = false;
+        this._profilesUnsaved = false;
+        this._deferredSaveId = 0;
         this._invalidProfiles = false;
         this._configuredPanelIds = new Set();
 
@@ -298,6 +302,7 @@ AdaptivePanel.prototype = {
             writeJournal: raw => {
                 saveSetting(this.settings, "native-panel-heights-json", raw);
             },
+            deferJournal: () => this._deferSaves(),
             onError: message => global.logError(`[${UUID}] ${message}`)
         });
         this._panelGeometryManager = new PanelGeometryModule.PanelGeometryManager({
@@ -807,8 +812,11 @@ AdaptivePanel.prototype = {
         this._panelRuntimeObserver.clearTracking();
 
         this._signalRegistry.disconnectAll();
+        this._cancelDeferredSaves();
+        this._saveAdoptedProfiles();
         try {
             this._restoreAllPanels();
+            this._panelHeightManager.flush();
         } finally {
             try {
                 this._diagnosticsWriter.remove();
@@ -1106,8 +1114,37 @@ AdaptivePanel.prototype = {
             doc ??= PanelProfiles.parseDocument(PanelProfiles.serializeDocument(this._profilesDoc));
             doc.profiles[id].values.panelHeight = thickness;
         }
-        if (doc)
-            this._savePanelProfiles(doc);
+        if (doc) {
+            this._profilesDoc = doc;
+            this._profilesUnsaved = true;
+            this._deferSaves();
+        }
+    },
+
+    // A thickness slider moves many times per second, and every save waits for the disk.
+    _deferSaves: function(this: AP.Controller): void {
+        this._cancelDeferredSaves();
+        const id = Mainloop.timeout_add(DEFERRED_SAVE_DELAY_MS, () => {
+            if (this._deferredSaveId === id)
+                this._deferredSaveId = 0;
+            this._saveAdoptedProfiles();
+            this._panelHeightManager.flush();
+            return false;
+        });
+        this._deferredSaveId = id;
+    },
+
+    _cancelDeferredSaves: function(this: AP.Controller): void {
+        if (this._deferredSaveId)
+            Mainloop.source_remove(this._deferredSaveId);
+        this._deferredSaveId = 0;
+    },
+
+    _saveAdoptedProfiles: function(this: AP.Controller): void {
+        if (!this._profilesUnsaved)
+            return;
+        this._profilesUnsaved = false;
+        this._savePanelProfiles(this._profilesDoc);
     },
 
     _onNativeStrutSettingsChanged: function(this: AP.Controller): void {

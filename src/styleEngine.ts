@@ -231,6 +231,8 @@ class StyleEngine implements AP.StyleEngineInstance {
     private _animationResets = new Set<string>();
     private _nativeColors = new WeakMap<Gjs.ThemeNode, Map<string, { color: Gjs.Rgb; opacity: number }>>();
     private _unfinishedPanelId: string | null = null;
+    private _layoutPanels = new Set<string>();
+    private _beforePaintId = 0;
     private _animatedIcons = new Set<WindowIndicatorRecord>();
 
     constructor(options: AP.StyleEngineOptions) {
@@ -357,10 +359,11 @@ class StyleEngine implements AP.StyleEngineInstance {
 
     // A pass changes the same button several times. Its place in the panel is
     // measured, and its background painted, only after the last change.
-    private _paintButtonsOnce(panelId: string, change: () => void): void {
+    private _paintButtonsOnce(panelId: string, change?: () => void): void {
         this._unfinishedPanelId = panelId;
-        try { change(); }
+        try { change?.(); }
         finally {
+            if (this._layoutPanels.delete(panelId)) this._settleButtons(panelId);
             this._unfinishedPanelId = null;
             const panel = this._backgroundPanels.get(panelId);
             const frames = new Map<Gjs.Actor, AP.RectVector | null>();
@@ -386,10 +389,55 @@ class StyleEngine implements AP.StyleEngineInstance {
         }
     }
 
+    // During a layout the buttons settle one by one, and each new size changes the
+    // others too. They are measured and painted once, right before the stage paints.
+    private _waitForLayout(panelId: string): boolean {
+        if (this._layoutPanels.has(panelId)) return true;
+        if (panelId === this._unfinishedPanelId || !this._backgroundPanels.has(panelId)) return false;
+        if (!this._beforePaintId) {
+            if (!global.stage?.connect) return false;
+            this._beforePaintId = global.stage.connect("before-paint", () => {
+                this._stopWatchingPaint();
+                for (const id of [...this._layoutPanels]) this._paintButtonsOnce(id);
+            });
+        }
+        this._layoutPanels.add(panelId);
+        return true;
+    }
+
+    private _settleButtons(panelId: string): void {
+        const drawings = [...this._itemBackgrounds.values()].filter(drawing =>
+            drawing.panelId === panelId && !!drawing.background && this._windowItemAlive(drawing.actor));
+        for (const drawing of drawings) this._sizeItemBackground(drawing);
+        this._refreshApplicationBackgroundSide(panelId, false);
+        for (const drawing of drawings) this._followItemBackground(drawing);
+    }
+
+    private _sizeItemBackground(drawing: ItemBackgroundRecord): void {
+        const { actor, background, canvas } = drawing;
+        const box = background!.allocation;
+        const width = box && box.x2 > box.x1 ? box.x2 - box.x1 : actor.width;
+        const height = box && box.y2 > box.y1 ? box.y2 - box.y1 : actor.height;
+        const canvasWidth = Math.max(1, Math.ceil(width)), canvasHeight = Math.max(1, Math.ceil(height));
+        if (canvas.width === canvasWidth && canvas.height === canvasHeight) return;
+        canvas.set_size(canvasWidth, canvasHeight);
+        drawing.clip = null;
+        canvas.invalidate();
+    }
+
+    private _stopWatchingPaint(): void {
+        if (this._beforePaintId) global.stage.disconnect(this._beforePaintId);
+        this._beforePaintId = 0;
+    }
+
     restoreDecorations(panel: Gjs.Panel, state: AP.PanelState): void {
         this._restoreItemBackgrounds(state.panelId);
         this._backgroundPanels.delete(state.panelId);
-        if (!this._backgroundPanels.size) this._iconColors.clear();
+        this._layoutPanels.delete(state.panelId);
+        if (!this._backgroundPanels.size) {
+            this._iconColors.clear();
+            this._stopWatchingPaint();
+        }
         this._restorePanelMasks(state.panelId);
         this._restoreEdgeActorStyles(panel, state);
         this._restoreNativePanelCorners(panel, state);
@@ -417,7 +465,11 @@ class StyleEngine implements AP.StyleEngineInstance {
             return;
         this._restoreItemBackgrounds(state.panelId);
         this._backgroundPanels.delete(state.panelId);
-        if (!this._backgroundPanels.size) this._iconColors.clear();
+        this._layoutPanels.delete(state.panelId);
+        if (!this._backgroundPanels.size) {
+            this._iconColors.clear();
+            this._stopWatchingPaint();
+        }
         this._restorePanelMasks(state.panelId);
         this._restoreWindowIndicators(state.panelId);
         this._forgetPanelAppletStyles(state.panelId);
@@ -1547,7 +1599,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         return Number.isFinite(side) ? side : 0;
     }
 
-    private _refreshApplicationBackgroundSide(panelId: string): void {
+    private _refreshApplicationBackgroundSide(panelId: string, follow = true): void {
         const panel = this._backgroundPanels.get(panelId);
         if (!panel) return;
         const actors = Array.from(this._windowIndicators.values())
@@ -1559,7 +1611,7 @@ class StyleEngine implements AP.StyleEngineInstance {
             if (drawing.panelId !== panelId || !this._windowItemAlive(drawing.actor)) continue;
             drawing.side = side;
             drawing.clip = null;
-            this._followItemBackground(drawing);
+            if (follow) this._followItemBackground(drawing);
             drawing.canvas.invalidate();
         }
     }
@@ -1795,7 +1847,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         if (box) {
             const follow = () => {
                 if (this._itemBackgrounds.get(record.actor) !== record || record.iconBox !== box) return;
-                this._followItemBackground(record);
+                if (!this._waitForLayout(record.panelId)) this._followItemBackground(record);
                 const indicators = this._windowIndicators.get(record.actor);
                 if (indicators) this._allocateWindowMarkers(indicators, 0);
             };
@@ -1931,20 +1983,13 @@ class StyleEngine implements AP.StyleEngineInstance {
             });
             const update = () => {
                 if (this._itemBackgrounds.get(actor) !== drawing || drawing.background !== background || !this._windowItemAlive(actor)) return;
+                if (this._waitForLayout(drawing.panelId)) return;
                 const buttonSide = this._applicationBackgroundSide([actor]);
                 if (drawing.buttonSide !== buttonSide) {
                     drawing.buttonSide = buttonSide;
                     this._refreshApplicationBackgroundSide(drawing.panelId);
                 }
-                const box = background.allocation;
-                const width = box && box.x2 > box.x1 ? box.x2 - box.x1 : actor.width;
-                const height = box && box.y2 > box.y1 ? box.y2 - box.y1 : actor.height;
-                const canvasWidth = Math.max(1, Math.ceil(width)), canvasHeight = Math.max(1, Math.ceil(height));
-                if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) {
-                    canvas.set_size(canvasWidth, canvasHeight);
-                    drawing.clip = null;
-                    canvas.invalidate();
-                }
+                this._sizeItemBackground(drawing);
                 this._followItemBackground(drawing);
             };
             record.signals.push({ obj: background, id: background.connect(CinnamonAdapter.actorAllocationSignal, update) });
@@ -1964,7 +2009,7 @@ class StyleEngine implements AP.StyleEngineInstance {
             const panel = this._backgroundPanels.get(panelId);
             if (panel) {
                 record.signals.push({ obj: panel.actor, id: connectSizeChanged(panel.actor, () => {
-                    if (this._itemBackgrounds.get(actor) === drawing) this._clipItemBackground(drawing);
+                    if (this._itemBackgrounds.get(actor) === drawing && !this._waitForLayout(panelId)) this._clipItemBackground(drawing);
                 }) });
             }
             background.set_content!(canvas);

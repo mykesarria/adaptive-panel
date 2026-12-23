@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | Cantos das janelas | Estável em X11 e Wayland, desligado por padrão | Nenhuma que impeça a promoção |
 | Linux Mint 27 em X11 | Validado em máquina real | Uso prolongado de verdade; suspender e retomar |
+| Linux Mint 22.3 em X11 (Cinnamon 6.6.9) | Validado em máquina real, com disco rígido | Uso prolongado de verdade; suspender e retomar |
 | Wayland no Cinnamon 6.8 (Linux Mint 27) | Estável, confirmado na mesma bateria de X11 | Uso prolongado de verdade; suspender e retomar |
 | Wayland no Cinnamon 6.6 | Segue experimental | O próprio Cinnamon 6.6 chama essa sessão de "Experimental" |
 
@@ -16,6 +17,7 @@ A regra do projeto era só declarar o Wayland estável depois do Cinnamon. Isso 
 ## Onde foi testado
 
 - **Mint 27 real:** notebook i3-7100U com placa Intel, tela de 1366×768, Cinnamon 6.8.7, em X11 e em Wayland.
+- **Mint 22.3 real:** PC AMD com disco rígido mecânico, tela de 1366×768, Cinnamon 6.6.9, em X11.
 - **Sessões isoladas:** Cinnamon 6.6.9 em X11 e em Wayland, com um e dois monitores simulados e renderização por software.
 
 ## Defeitos encontrados e corrigidos
@@ -35,6 +37,9 @@ A regra do projeto era só declarar o Wayland estável depois do Cinnamon. Isso 
 | AUD-21 | O instalador e o `diagnose.sh` importavam módulos Python da pasta de onde eram chamados. Um `json.py` em Downloads seria executado. Vale também para os pacotes até a 3.6.0. | Python em modo isolado (`-I`) |
 | AUD-22 | Janelas arredondadas escondidas atrás de uma maximizada ou em tela cheia continuavam sendo desenhadas. Seis delas derrubavam um vídeo em tela cheia de 60 para 35 quadros por segundo. | Janela escondida fica sem o efeito, que volta assim que ela aparece, no máximo duas por quadro |
 | AUD-23 | No Cinnamon 6.8, a borda deslocava os ícones em até 4 px nas espessuras que eles ocupam por inteiro (24, 32 e 48 px, por exemplo). A correção do AUD-20 usa uma camada que só existe no 6.6. | As zonas do painel recebem de volta a espessura que a borda tirou, por uma restrição do Clutter ligada só enquanto há borda |
+| AUD-24 | Arrastar o controle de espessura gravava o arquivo de configurações duas vezes por passo, com espera do disco. Num disco rígido, o painel travava 0,37 s por passo, e até 1,2 s. O controle do próprio Cinnamon também ficava lento. | Uma gravação quando o arraste começa e outra quando para. Se o Cinnamon cair no meio, a espessura original volta |
+| AUD-25 | Quando os botões das janelas voltavam ao painel, cada um media e pintava todos os outros durante a organização da tela: 102 pinturas para 7 botões. | Os botões são medidos e pintados juntos, logo antes de a tela ser desenhada |
+| AUD-26 | No Cinnamon 6.6, arredondar uma janela apagava a sombra dela em cima e à esquerda. O Cinnamon começa a textura de qualquer efeito na janela, e não onde a sombra começa. | O desenho é deslocado para caber inteiro na textura e volta ao lugar na tela |
 
 Cada correção tem um teste que falhou antes dela.
 
@@ -230,6 +235,56 @@ Medido depois da bateria, no mesmo notebook, em Wayland. Bordas de 1, 2 e 4 px e
 
 O mesmo caminho foi conferido em escala 2× e à direita num Cinnamon 6.6.9 isolado, com a camada do 6.6 desligada. O custo é de 0,04 ms cada vez que o painel se reorganiza, e só com a borda ligada. Desligar a extensão devolve as zonas ao Cinnamon.
 
+## Bateria no Linux Mint 22.3 em X11
+
+Cinnamon 6.6.9, PC AMD com disco rígido. A mesma bateria do Mint 27, com a extensão desligada como referência.
+
+| Etapa | Resultado |
+|---|---|
+| Estabilidade | Nove ciclos de ligar e desligar: funções e configurações do Cinnamon idênticas |
+| Configurações | 29 arquivos danificados, 73 opções, ida e volta entre a 3.6.0 e a 3.6.1: nada perdido |
+| Painéis | Barra, dock, mover, editar, ocultar e pressionar: 39 de 39; sem animações, 14 de 14 |
+| Listas de janelas | Agrupada 20 de 20, clássica 20 de 20 |
+| Tela cheia, temas e texto | 10 de 10 estados, 5 temas e 4 tamanhos de texto |
+| Cantos | Todos os estados certos; 20 de 20 com janelas escondidas; vídeo a 60 quadros por segundo |
+| Segurança | 24 de 24 |
+
+Dois testes falharam por motivos conhecidos. A janela aberta com o Overview aberto só ganha o indicador quando ele fecha, como já está nos limites. E abrir e fechar o Expo muito depressa trava a organização dos painéis no 6.6, também sem nenhuma extensão.
+
+### Espessura do painel (AUD-24)
+
+| Ação | Antes | Depois |
+|---|---|---|
+| Arrastar a nossa opção, tempo por passo | 363 a 373 ms, pior 1177 ms | 119 ms, pior 199 ms |
+| Arrastar o controle do Cinnamon | 316 ms | 101 ms (103 ms sem a extensão) |
+| Gravações em 12 passos | 24 | 2 |
+
+Há uma pausa única quando o controle para, que é a gravação. Nesse disco ela chegou a 0,7 s.
+
+### Troca de área de trabalho (AUD-25)
+
+A organização da tela no quadro em que os botões voltam caiu de 31 a 33 ms para 6 a 12 ms. Depois de 16 ações diferentes, o dock na tela era idêntico, pixel por pixel, a um redesenho completo.
+
+Com a sombra do dock ligada, esse quadro ainda leva de 53 a 66 ms, porque o Cinnamon refaz a sombra no processador. Sem a sombra, que vem desligada de fábrica, são 19 a 21 ms. Abrir uma janela tem o mesmo custo: cerca de 12 quadros de 50 ms com sombra e 3 acima de 17 ms sem ela.
+
+### Sombra das janelas arredondadas (AUD-26)
+
+O defeito passou despercebido porque as capturas anteriores tinham fundo escuro. Sobre fundo branco, a sombra é agora idêntica à original em sete situações: parada, 60 repinturas, troca de foco, redimensionar, mover, minimizar e Overview. O custo é de 22 µs por repintura, só nas janelas arredondadas.
+
+### Leveza
+
+Milissegundos de processador por segundo:
+
+| Cena | Desligada | Ligada | Com cantos |
+|---|---|---|---|
+| Mouse sobre a área de trabalho | 98 | 75 | 72 |
+| Quatro trocas de foco por segundo | 141 | 174 | 188 |
+| Arrastar uma janela | 315 | 357 | 423 |
+| Mouse passeando no dock, com efeitos | 187 | 368 | 373 |
+| Janela repintando a 60 Hz | 278 | 267 | 338 |
+
+Parado, o gasto é o mesmo com e sem a extensão: a limpeza de memória do Cinnamon, uns 60 ms a cada 10 a 20 segundos. O Cinnamon leva cerca de 50 ms a mais para iniciar e usa 5 MB a mais. A memória subiu até 139 MB nas primeiras dez recargas e se manteve em cerca de 154 MB depois de 50 janelas com cantos, igual com a extensão desligada. Um jogo em tela cheia fez 780 quadros por segundo sem a extensão, 765 com ela e 749 com os cantos; as rodadas de cada caso variaram até 50.
+
 ## Limites conhecidos
 
 - **Realce sobre a borda:** o fundo do botão da janela ativa, ou do ícone sob o mouse, ocupa toda a espessura do painel e cobre a borda naquele trecho. Vale para o 6.6 e o 6.8.
@@ -242,6 +297,7 @@ O mesmo caminho foi conferido em escala 2× e à direita num Cinnamon 6.6.9 isol
 
 ## O que não é da extensão
 
+- **Expo aberto e fechado muito depressa no Cinnamon 6.6.9:** os painéis param de se reorganizar até o Cinnamon reiniciar. Acontece sem nenhuma extensão.
 - **Queda do Cinnamon 6.6.9 ao abrir o Overview enquanto uma janela muda de tamanho.** Reproduzida em 6 de 6 tentativas: com o efeito ligado, com ele desligado e sem a extensão. A miniatura do Overview é recriada durante a alocação (`workspace.js`, `refreshClone`).
 - **Aviso "already disposed" da lista de janelas agrupadas do 6.8.7** quando o applet é recriado. A pilha é toda do applet.
 - **Avisos `nan` no Cinnamon 6.8.7** quando os applets do painel são recriados. Aparecem também sem nenhuma extensão.
@@ -253,7 +309,9 @@ O mesmo caminho foi conferido em escala 2× e à direita num Cinnamon 6.6.9 isol
 - Uso realmente prolongado. O teste foi interrompido aos 20 minutos para dar lugar à bateria em X11. Ele usou a versão anterior ao último ajuste do AUD-13, que só afeta a máscara do painel.
 - Suspender e retomar.
 - Desconectar um cabo de verdade; a troca foi feita pelo serviço de monitores do Cinnamon.
-- Placas AMD e NVIDIA com esta versão.
+- Placas NVIDIA com esta versão.
+- As correções AUD-24, AUD-25 e AUD-26 no Mint 27 e em Wayland. Não se sabe se o 6.8 também perde a sombra; se perder, a correção vale para ele.
+- Rastreio com `strace` no Mint 22.3, que o sistema não permite.
 - Listas de janelas de terceiros, como Icing Task Manager e Cassia. Precisam ser baixadas.
 - Tempo de início do Cinnamon e rastreio com `strace` em Wayland. A extensão levou cerca de 100 ms para carregar, segundo o log.
 - Disco cheio no notebook. O teste foi feito só na sessão isolada.

@@ -27,6 +27,9 @@ declare namespace AP {
         _getPanelProfile(panel: Gjs.Panel): AP.PanelProfile | null;
         _syncWindowRounder(): void;
         _adoptNativePanelHeights(): void;
+        _deferSaves(): void;
+        _cancelDeferredSaves(): void;
+        _saveAdoptedProfiles(): void;
         _onNativeStrutSettingsChanged(): void;
         _queueUpdate(mask?: number, panelId?: string | number): void;
         _queueWindowUpdate(win: Gjs.Window | null | undefined, change?: "position" | "size"): void;
@@ -74,6 +77,8 @@ declare namespace AP {
         _profilesDoc: AP.PanelProfilesDocument;
         _normalizedProfiles: WeakMap<AP.PanelProfile, AP.PanelProfile>;
         _writingProfiles: boolean;
+        _profilesUnsaved: boolean;
+        _deferredSaveId: number;
         _invalidProfiles: boolean;
         _configuredPanelIds: Set<string>;
         _panelStates: Map<string, AP.PanelState>;

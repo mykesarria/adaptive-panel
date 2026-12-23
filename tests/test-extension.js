@@ -256,10 +256,12 @@ function environment({ modernAllocation = false } = {}) {
         get_actor(){return this.actor;}
         get_target_rect(){return [true,{origin:{x:this.actor.x,y:this.actor.y},size:{width:(this.actor.width+22)*(this.resourceScale||1),height:(this.actor.height+22)*(this.resourceScale||1)}}];}
         get_target_size(){return [true,(this.actor.width+22)*(this.resourceScale||1),(this.actor.height+22)*(this.resourceScale||1)];}
-        vfunc_paint(ctx){
+        vfunc_pre_paint(){return true;}
+        vfunc_paint(ctx,flags){
+            if(flags&1)this.vfunc_pre_paint(ctx);
             const saved=ctx.matrix;
             ctx.matrix=[...saved];
-            const s=this.resourceScale||1, x=this.offsetX??-11, y=-11;
+            const s=this.resourceScale||1, x=this.offsetX??-11, y=this.offsetY??-11;
             // Parent renders texture quad with the corrected FBO origin/scale.
             ctx.matrix[12]+=(saved[0]*x+saved[4]*y)/s;
             ctx.matrix[13]+=(saved[1]*x+saved[5]*y)/s;
@@ -933,6 +935,48 @@ test('animated actor scale suspends and then resumes the mask',()=>{
     const {actor,r,effect}=cornerTestEnvironment();actor.scale_x=0.9;paint(effect);
     assert.equal(effect.uniforms.ap_clip_enabled[0],0);
     actor.scale_x=1;paint(effect);assert.equal(effect.uniforms.ap_clip_enabled[0],1);r.destroy();
+});
+// Cinnamon 6.6 begins the texture of an effect at the actor, not where its drawing begins:
+// the shadow above and on the left of a window falls outside.
+function shadowEnvironment(origin=[-26,-23],offset=[-2,-2]){
+    const t=cornerTestEnvironment(),seen={origins:0,redraws:0,texture:[],screen:[]};
+    Object.assign(t.effect,{offsetX:offset[0],offsetY:offset[1]});
+    t.actor.get_paint_volume=()=>({get_origin(){seen.origins++;return {x:origin[0],y:origin[1]};}});
+    t.actor.queue_redraw=()=>{seen.redraws++;};
+    const Base=Object.getPrototypeOf(Object.getPrototypeOf(t.effect));
+    Base.vfunc_paint_target=function(ctx){seen.screen.push([ctx.matrix[12],ctx.matrix[13]]);};
+    const draw=(flags=1)=>{
+        const ctx={matrix:identity(100,200)},stack=[];
+        let offscreen=false;const pre=t.effect.vfunc_pre_paint;
+        const fb={get_modelview_matrix:()=>{const copy=[...ctx.matrix];return {get_array:()=>copy};},
+            push_matrix(){stack.push([...ctx.matrix]);},pop_matrix(){ctx.matrix=stack.pop();},
+            translate(x,y){if(offscreen){seen.texture.push([x,y]);return;}ctx.matrix=[...ctx.matrix];ctx.matrix[12]+=ctx.matrix[0]*x;ctx.matrix[13]+=ctx.matrix[5]*y;}};
+        ctx.get_framebuffer=()=>fb;
+        t.effect.vfunc_pre_paint=(...args)=>{offscreen=true;try{return pre.apply(t.effect,args);}finally{offscreen=false;}};
+        try{t.effect.vfunc_paint(ctx,flags);}finally{delete t.effect.vfunc_pre_paint;}
+        assert.equal(stack.length,0,'the matrix is given back');
+    };
+    return {...t,seen,origin,draw};
+}
+test('the whole shadow of a window stays in the texture when Cinnamon ignores where the drawing begins',()=>{
+    const {actor,r,effect,seen,origin,draw}=shadowEnvironment(),rect=()=>Array.from(effect.uniforms.ap_paint_rect).slice(0,2);
+    draw();assert.deepEqual(seen.texture,[]);assert.equal(seen.redraws,1,'the first window shows the error, and is drawn again');
+    draw();assert.deepEqual(seen.texture,[[26,23]],'drawn from the first pixel of the shadow');
+    assert.deepEqual(seen.screen,[[98,198],[72,175]],'and put back in its place on the screen');assert.deepEqual(rect(),[-28,-25]);
+    assert.deepEqual(Array.from(effect.getPaintDiagnostics().paintRect).slice(0,2),[-28,-25]);
+    draw(0);assert.equal(seen.texture.length,1);assert.deepEqual(seen.screen[2],[72,175],'the ready texture too');
+    origin[0]=-17;origin[1]=-16;draw();assert.deepEqual(seen.texture[1],[17,16],'the shadow changes with the focus');assert.deepEqual(rect(),[-19,-18]);
+    actor.scale_x=0.9;draw();assert.deepEqual(seen.screen.at(-1),[81,182],'also while the mask waits for an animation');actor.scale_x=1;
+    origin[0]=10;origin[1]=0;draw();assert.equal(seen.texture.length,3,'nothing begins before the actor: nothing to move');assert.deepEqual(rect(),[-2,-2]);
+    assert.equal(seen.redraws,1);r.destroy();
+});
+test('with a scale of 2 the texture is moved back by its own pixels',()=>{
+    const {r,effect,seen,draw}=shadowEnvironment();effect.resourceScale=2;draw();draw();
+    assert.deepEqual(seen.texture,[[26,23]]);assert.deepEqual(seen.screen[1],[99-26,199-23]);r.destroy();
+});
+test('a Cinnamon that begins the texture in the right place is left alone',()=>{
+    const {r,seen,draw}=shadowEnvironment([-26,-23],[-28,-25]);draw();draw();draw();
+    assert.deepEqual(seen.texture,[]);assert.equal(seen.redraws,0);assert.ok(seen.origins<=1,'asked once only');r.destroy();
 });
 test('unavailable matrix API fails closed, panel remains independent',()=>{
     const {e,actor,r,effect}=cornerTestEnvironment();
@@ -4158,6 +4202,33 @@ test('Cinnamon thickness slider edits the custom height instead of being overwri
     e.ext.disable();assert.deepEqual([...e.settings.values['panels-height']].sort(),['1:44','2:32']);
 });
 
+test('dragging a thickness slider saves when it starts and when it rests, not at every step',()=>{
+    for(const native of [false,true]){
+        const e=environment();e.ext.enable();setPanelPrefs(e,{customHeightEnabled:true,panelHeight:50});
+        const save=e.ext.settings.setValue.bind(e.ext.settings),saves=[];
+        e.ext.settings.setValue=(key,value)=>{saves.push(key);save(key,value);};
+        const run=until=>{for(let turn=0;turn<200;turn++){const next=[...e.sources].filter(([,s])=>s.idle||s.due<=until).sort((a,b)=>(a[1].idle?0:1)-(b[1].idle?0:1)||a[1].due-b[1].due||a[0]-b[0])[0];if(!next)break;e.sources.delete(next[0]);e.loop.now=Math.max(e.loop.now,next[1].due);next[1].fn();}e.loop.now=Math.max(e.loop.now,until);};
+        run(2000);saves.length=0;
+        for(let height=51;height<=58;height++){
+            if(native)e.settings.set_strv('panels-height',[`1:${height}`]);
+            else {const doc=JSON.parse(e.ext.panelProfilesJson);doc.profiles['1'].values.panelHeight=height;e.ext.settings.setExternalValue('panel-profiles-json',JSON.stringify(doc));}
+            run(e.loop.now+150);
+            assert.equal(e.actor.height,height);assert.equal(panelProfile(e,'1').values.panelHeight,height);
+        }
+        assert.deepEqual(saves,native?[]:['native-panel-heights-json']);
+        run(e.loop.now+2000);
+        assert.deepEqual(saves,native?['panel-profiles-json','native-panel-heights-json']:['native-panel-heights-json','native-panel-heights-json']);
+        assert.equal(JSON.parse(e.ext.panelProfilesJson).profiles['1'].values.panelHeight,58);
+        assert.deepEqual(JSON.parse(e.ext.nativePanelHeightsJson)['1'],{original:native?'1:58':'1:40',applied:'1:58'});
+        // Turning the extension off before the rest loses nothing.
+        if(native)e.settings.set_strv('panels-height',['1:59']);
+        const settings=e.ext.settings;e.ext.disable();
+        if(native)assert.equal(JSON.parse(settings.values['panel-profiles-json']).profiles['1'].values.panelHeight,59);
+        assert.deepEqual(e.settings.values['panels-height'],[native?'1:59':'1:40']);assert.equal(settings.values['native-panel-heights-json'],'{}');
+        assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+    }
+});
+
 test('native thickness edits leave profiles without custom height untouched',()=>{
     const e=environment();e.ext.enable();setPanelPrefs(e,{customHeightEnabled:false,panelHeight:64});
     e.settings.set_strv('panels-height',['1:52']);
@@ -5254,6 +5325,41 @@ test('a pass measures and paints each button background once',()=>{
     engine._syncRoundedEdgeActors=edges;assert.equal(e.errors.length,1);e.errors.length=0;
     count(()=>{added.width=60;added.emit('allocation-changed');});assert.ok(paints.get(canvas(added))>=1);
     e.ext.disable();assert.equal(e.errors.length,0);
+});
+
+test('buttons that settle during a layout are painted once, right before the stage paints',()=>{
+    const e=environment(),Clutter=e.imports.gi.Clutter,Canvas=Clutter.Canvas,paints=new Map(),draws=new Map();
+    Clutter.Canvas=class extends Canvas{
+        set_size(width,height){super.set_size(width,height);this.invalidate();return true;}
+        invalidate(){super.invalidate();this.emit('draw',new Proxy({},{get:(_t,name)=>()=>{if(name==='fill')paints.set(this,(paints.get(this)||0)+1);}}),this.width,this.height);draws.set(this,(draws.get(this)||0)+1);}
+    };
+    const stage=e.globalObj.stage=new SignalObject(),listeners=()=>[...stage._signals.values()].length;
+    const {lists:[first],pass}=workspaceLists(e,4);e.ext.enable();
+    setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorBackgroundRadius:28,appIconHoverAnimationEnabled:true,roundedCornersEnabled:true,cornerRadius:18});
+    const engine=e.ext._styleEngine,canvas=button=>engine._itemBackgrounds.get(button).canvas;
+    stage.emit('before-paint');assert.equal(listeners(),0,'nothing is watched between layouts');
+    let work=0;for(const name of ['_followItemBackground','_applicationBackgroundSide','_panelLocalFrame']){const f=engine[name];engine[name]=function(...args){if(name!=='_panelLocalFrame'||[...engine._itemBackgrounds.values()].some(record=>record.background===args[1]))work++;return f.apply(this,args);};}
+    // The list comes back while its buttons grow: every one changes its size and its place.
+    for(const width of [24,40]){
+        paints.clear();draws.clear();work=0;
+        e.actor.width-=10;e.actor.emit('allocation-changed');
+        first.buttons.forEach((button,n)=>{button.width=width;button.x=width*n;button.children.forEach(child=>child.emit('allocation-changed'));button.emit('allocation-changed');});
+        assert.equal(paints.size,0,'nothing is painted for a layout that is not finished');assert.equal(work,0,'nor measured');assert.equal(listeners(),1);
+        stage.emit('before-paint');
+        assert.deepEqual(first.buttons.map(button=>paints.get(canvas(button))),[1,1,1,1]);assert.ok(work<=2*first.buttons.length+2,`${work} measures`);
+        for(const button of first.buttons){const drawing=engine._itemBackgrounds.get(button),x=drawing.background.translation_x;engine._followItemBackground(drawing);assert.equal(drawing.background.translation_x,x,'centred on the icon');assert.notEqual(x,0);}
+        assert.ok(first.buttons.every(button=>engine._itemBackgrounds.get(button).side===width),'all share the smallest side');
+        assert.ok(first.buttons.every(button=>canvas(button).width===width&&draws.get(canvas(button))<=4));
+        assert.ok(first.buttons.every(button=>Math.abs(engine._itemBackgrounds.get(button).clip.frame[0]+button.x+engine._itemBackgrounds.get(button).background.translation_x)<1e-6),'clipped where the button is now');
+        stage.emit('before-paint');assert.equal([...paints.values()].reduce((a,b)=>a+b),4);assert.equal(listeners(),0);
+    }
+    // A pass in between paints what it changes, and the stage has nothing left to do.
+    paints.clear();first.buttons[0].width=50;first.buttons[0].emit('allocation-changed');pass();
+    assert.ok(first.buttons.every(button=>(paints.get(canvas(button))||0)<=1)&&paints.get(canvas(first.buttons[0]))===1);
+    const done=[...paints.values()].join();stage.emit('before-paint');assert.equal([...paints.values()].join(),done);assert.equal(listeners(),0);
+    // Hover answers at once; turning off in the middle of a layout leaves no listener.
+    first.buttons[0].width=44;first.buttons[0].emit('allocation-changed');assert.equal(listeners(),1);
+    e.ext.disable();assert.equal(listeners(),0);assert.equal(e.errors.length,0);
 });
 
 test('buttons in the same state share one reading of the native colour',()=>{

@@ -170,7 +170,7 @@ for (const cleanup of ['forget', 'clear', 'destroy', 'disable', 'finalized', 'st
 console.log('OK native panel height: coalesced updates run after child traversal; edit/latest-height, retirement, replacement and foreign wrappers remain safe');
 
 function journalEnvironment(initialJournal = '{}', initialHeights = ['1:40','2:32']) {
-    let journal = initialJournal, heights = [...initialHeights], failNative=false, failJournal=()=>false;
+    let deferred = 0, journal = initialJournal, heights = [...initialHeights], failNative=false, failJournal=()=>false;
     const writes = [], journalWrites=[], errors = [];
     const module = {exports:{}};
     vm.runInNewContext(fs.readFileSync(path.join(root, 'panelHeightManager.js'), 'utf8'), {
@@ -190,8 +190,8 @@ function journalEnvironment(initialJournal = '{}', initialHeights = ['1:40','2:3
             journalWrites.push(value);
             if(failJournal(JSON.parse(value)))throw new Error('journal write unavailable');
             journal=value;
-        },onError:message=>errors.push(message)});
-    return {manager:create(),reload:create,panel:{panelId:1},state:{heightApplied:false},prefs:{customHeightEnabled:true,panelHeight:70},writes,journalWrites,errors,
+        },deferJournal:()=>{deferred++;},onError:message=>errors.push(message)});
+    return {deferred:()=>deferred,manager:create(),reload:create,panel:{panelId:1},state:{heightApplied:false},prefs:{customHeightEnabled:true,panelHeight:70},writes,journalWrites,errors,
         read:()=>({journal,heights:[...heights]}),setJournal:value=>{journal=value;},
         setNative:value=>{heights=heights.filter(entry=>!entry.startsWith('1:'));if(value!==null)heights.unshift(value);},
         failNative:value=>{failNative=value;},failJournal:predicate=>{failJournal=predicate;}};
@@ -267,22 +267,73 @@ for(const restoredFirst of [false,true]){
     e.failJournal(()=>false);reloaded.restoreById('1');
     assert.deepEqual(e.read().heights,['1:55','2:32']);assert.equal(e.read().journal,'{}');
 }
-for(const interruption of ['native-before','native-after','compact','prepare']){
+for(const interruption of ['native-before','native-after','moving','settle','prepare']){
     const e=journalEnvironment();e.manager.sync(e.panel,e.state,e.prefs);
     assert.deepEqual(JSON.parse(e.read().journal)['1'],{original:'1:40',applied:'1:70'});
     e.prefs.panelHeight=80;
     if(interruption==='native-before')e.failNative(true);
     if(interruption==='native-after')e.failNative('after');
-    if(interruption==='compact')e.failJournal(entries=>entries['1']?.applied==='1:80'&&entries['1'].pending===undefined);
-    if(interruption==='prepare')e.failJournal(entries=>entries['1']?.pending==='1:80');
+    if(interruption==='settle')e.failJournal(entries=>entries['1']?.applied==='1:80');
+    if(interruption==='prepare')e.failJournal(entries=>entries['1']?.pending!==undefined);
     e.manager.sync(e.panel,e.state,e.prefs);
+    if(interruption==='moving'){e.prefs.panelHeight=90;e.manager.sync(e.panel,e.state,e.prefs);}
+    if(interruption==='settle')e.manager.flush();
     const persisted=JSON.parse(e.read().journal)['1'];
-    if(interruption==='prepare')assert.deepEqual(persisted,{original:'1:40',applied:'1:70'});
-    else assert.deepEqual(persisted,{original:'1:40',applied:'1:70',pending:'1:80'});
+    if(interruption==='prepare'){
+        assert.deepEqual(persisted,{original:'1:40',applied:'1:70'});
+        assert.deepEqual(e.read().heights,['1:70','2:32'],'no native change without its journal');
+    } else assert.deepEqual(persisted,{original:'1:40',applied:'1:70',pending:'1:70'});
     e.failNative(false);e.failJournal(()=>false);
     e.reload().restoreById('1');
-    assert.deepEqual(e.read().heights,['2:32','1:40'],'both sides of an interrupted owned height transition restore safely');
+    assert.deepEqual(e.read().heights,['2:32','1:40'],'an owned height interrupted at any step restores the native one');
     assert.equal(e.read().journal,'{}');
+}
+{
+    // Dragging the thickness slider: each save waits for the disk, so a drag may save only when it starts and when it rests.
+    const e=journalEnvironment();e.manager.sync(e.panel,e.state,e.prefs);e.journalWrites.length=0;
+    for(let height=71;height<=82;height++){
+        e.prefs.panelHeight=height;e.manager.sync(e.panel,e.state,e.prefs);e.manager.sync(e.panel,e.state,e.prefs);
+        assert.equal(e.read().heights[0],`1:${height}`,'the panel follows every step');
+        assert.equal(e.manager.externalThickness(e.panel),null,'our own steps are not external edits');
+        assert.equal(e.manager.readBaselines()['1'],'1:40');
+    }
+    assert.equal(e.journalWrites.length,1);assert.equal(e.deferred(),12);
+    e.manager.flush();e.manager.flush();e.manager.sync(e.panel,e.state,e.prefs);
+    assert.equal(e.journalWrites.length,2);
+    assert.deepEqual(JSON.parse(e.read().journal)['1'],{original:'1:40',applied:'1:82'});
+    e.manager.restore(e.panel,e.state);assert.deepEqual(e.read().heights,['2:32','1:40']);assert.equal(e.read().journal,'{}');
+}
+{
+    // An edit made in Cinnamon during the drag still belongs to Cinnamon.
+    const e=journalEnvironment();e.manager.sync(e.panel,e.state,e.prefs);
+    e.prefs.panelHeight=80;e.manager.sync(e.panel,e.state,e.prefs);e.setNative('1:44');
+    assert.equal(e.manager.externalThickness(e.panel),44);
+    e.manager.restore(e.panel,e.state);assert.deepEqual(e.read().heights,['1:44','2:32']);assert.equal(e.read().journal,'{}');
+}
+{
+    // Cinnamon's own slider: the profile follows, so nothing native changes and the record can wait.
+    const e=journalEnvironment();e.manager.sync(e.panel,e.state,e.prefs);e.journalWrites.length=0;
+    for(let height=44;height<56;height++){e.setNative(`1:${height}`);e.prefs.panelHeight=height;e.manager.sync(e.panel,e.state,e.prefs);}
+    assert.equal(e.journalWrites.length,0);e.manager.flush();
+    assert.deepEqual(JSON.parse(e.read().journal)['1'],{original:'1:55',applied:'1:55'});assert.equal(e.journalWrites.length,1);
+}
+{
+    // A refused save keeps the truth in memory and the next sync tries again.
+    const e=journalEnvironment();e.manager.sync(e.panel,e.state,e.prefs);e.prefs.panelHeight=80;e.manager.sync(e.panel,e.state,e.prefs);
+    e.failJournal(()=>true);e.manager.flush();assert.ok(e.errors.length);assert.equal(e.manager.externalThickness(e.panel),null);
+    const asked=e.deferred();e.failJournal(()=>false);e.manager.sync(e.panel,e.state,e.prefs);
+    assert.equal(e.deferred(),asked+1);e.manager.flush();
+    assert.deepEqual(JSON.parse(e.read().journal)['1'],{original:'1:40',applied:'1:80'});
+}
+{
+    // Two panels moved together keep separate records.
+    const e=journalEnvironment(),other={panelId:2},otherState={heightApplied:false};
+    e.manager.sync(e.panel,e.state,e.prefs);e.manager.sync(other,otherState,e.prefs);
+    for(const height of [80,81]){e.prefs.panelHeight=height;e.manager.sync(e.panel,e.state,e.prefs);e.manager.sync(other,otherState,e.prefs);}
+    const crashed=e.read();e.manager.flush();
+    assert.deepEqual(JSON.parse(e.read().journal),{'1':{original:'1:40',applied:'1:81'},'2':{original:'2:32',applied:'2:81'}});
+    const again=journalEnvironment(crashed.journal,crashed.heights);again.manager.restoreById('1');again.manager.restoreById('2');
+    assert.deepEqual(again.read().heights.sort(),['1:40','2:32'],'both come back after a crash in the middle');
 }
 {
     const e=journalEnvironment();e.failNative(true);e.manager.sync(e.panel,e.state,e.prefs);

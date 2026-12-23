@@ -285,6 +285,17 @@ function modelviewOf(paintContext: unknown): unknown {
 
 const ACTOR_DIRTY = Number(Clutter.EffectPaintFlags?.ACTOR_DIRTY ?? 1);
 const NOT_MEASURED = {};
+// Cinnamon 6.6 gives the texture of an effect the size of the whole drawing, but begins it
+// at the actor: the shadow above and on the left of a window falls outside. Found out with
+// the first window whose drawing begins before the actor; null until then.
+let originIgnored: boolean | null = null;
+
+// Where the drawing begins, measured from the actor.
+function drawingOrigin(actor: Gjs.Actor | null): [number, number] | null {
+    const origin = actor?.get_paint_volume?.()?.get_origin?.();
+    return origin && Number.isFinite(origin.x) && Number.isFinite(origin.y) ? [origin.x, origin.y] : null;
+}
+
 let MaskClass: AP.MaskConstructor | null = null;
 function getMaskClass(): AP.MaskConstructor {
     if (MaskClass)
@@ -306,6 +317,8 @@ function getMaskClass(): AP.MaskConstructor {
         declare _positionDependent: boolean;
         declare _paintRect: AP.RectVector | null;
         declare _textureSize: number[] | null;
+        declare _scale: number;
+        declare _shift: [number, number] | null;
         declare _paintStatus: AP.PaintStatus;
         declare _paintError: string | null;
         _init(onFailure: (message: string) => void): void {
@@ -321,6 +334,8 @@ function getMaskClass(): AP.MaskConstructor {
             this._positionDependent = false;
             this._paintRect = null;
             this._textureSize = null;
+            this._scale = 1;
+            this._shift = null;
             this._paintStatus = "not-painted";
             this._paintError = null;
             for (let key of ["ap_paint_rect", "ap_frame_rect", "ap_radius", "ap_texel", "ap_clip_enabled", "ap_panel_clip"])
@@ -359,6 +374,33 @@ function getMaskClass(): AP.MaskConstructor {
             this._frame = frame.slice() as AP.RectVector;
             this._radius = radius;
             this.queue_repaint();
+        }
+        vfunc_pre_paint(...args: unknown[]): boolean {
+            const ready = super.vfunc_pre_paint(...args);
+            this._shift = null;
+            // The texture is the current framebuffer from here on. Move the drawing, so that all of it fits.
+            if (!ready || !originIgnored || this._panelClip || args.length !== 1)
+                return ready;
+            const origin = drawingOrigin(this.get_actor());
+            const framebuffer = (args[0] as Gjs.PaintContext)?.get_framebuffer?.();
+            if (!origin || (origin[0] >= 0 && origin[1] >= 0) || !framebuffer?.translate || !framebuffer.push_matrix || !framebuffer.pop_matrix)
+                return ready;
+            // Whole texture pixels: the contents stay sharp.
+            const [x, y] = origin.map(value => Math.ceil(Math.max(0, -value) * this._scale) / this._scale);
+            framebuffer.translate(x, y, 0);
+            this._shift = [x, y];
+            return ready;
+        }
+        _shifted(rect: AP.RectVector): AP.RectVector {
+            return this._shift ? [rect[0] - this._shift[0], rect[1] - this._shift[1], rect[2], rect[3]] : rect;
+        }
+        _checkOrigin(rect: AP.RectVector): void {
+            const actor = this.get_actor(), origin = drawingOrigin(actor);
+            if (!origin || Math.min(origin[0], origin[1]) > -4)
+                return;
+            originIgnored = rect[0] > origin[0] + 1 || rect[1] > origin[1] + 1;
+            if (originIgnored)
+                actor!.queue_redraw?.();
         }
         vfunc_paint(...args: unknown[]): unknown {
             // Capture each paint, including draws of a cached offscreen texture.
@@ -415,8 +457,10 @@ function getMaskClass(): AP.MaskConstructor {
             if (rect) {
                 this._textureSize = size;
                 this._paintRect = rect;
-                const scale = size[0]! / rect[2];
-                this._positionDependent = Math.abs(scale - Math.round(scale)) > 0.001;
+                this._scale = size[0]! / rect[2];
+                this._positionDependent = Math.abs(this._scale - Math.round(this._scale)) > 0.001;
+                if (originIgnored === null && !this._panelClip)
+                    this._checkOrigin(rect);
             } else {
                 this._paintStatus = "suspended-transform";
             }
@@ -429,7 +473,7 @@ function getMaskClass(): AP.MaskConstructor {
                 status: this._paintStatus,
                 coordinateMethod: "local-modelview-delta",
                 textureSize: this._textureSize,
-                paintRect: this._paintRect,
+                paintRect: this._paintRect && this._shifted(this._paintRect),
                 frameRect: this._frame,
                 error: this._paintError
             };
@@ -446,7 +490,7 @@ function getMaskClass(): AP.MaskConstructor {
                 } else {
                     const rect = this._paintBounds(args[0]);
                     if (rect) {
-                        this._uniform("ap_paint_rect", rect);
+                        this._uniform("ap_paint_rect", this._shifted(rect));
                         this._uniform("ap_frame_rect", this._frame);
                         this._uniform("ap_radius", [this._radius]);
                         this._uniform("ap_texel", [rect[2] / this._textureSize![0]!]);
@@ -467,8 +511,14 @@ function getMaskClass(): AP.MaskConstructor {
                     this._onFailure(String(e));
                 }
             }
+            const shift = this._shift, framebuffer = shift && (args[0] as Gjs.PaintContext).get_framebuffer!();
             try {
-                super.vfunc_paint_target(...args);
+                if (framebuffer) {
+                    framebuffer.push_matrix!();
+                    framebuffer.translate!(-shift[0] * this._scale, -shift[1] * this._scale, 0);
+                }
+                try { super.vfunc_paint_target(...args); }
+                finally { framebuffer?.pop_matrix!(); }
             } catch (e) {
                 if (!this._failed) {
                     this._failed = true;
