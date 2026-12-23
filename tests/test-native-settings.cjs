@@ -9,10 +9,18 @@ function find(node){if(ts.isPropertyAssignment(node)&&node.name.getText(ast)==='
 const script=ts.transpileModule('module.exports='+initialize.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText;
 const clone=v=>JSON.parse(JSON.stringify(v));
 const data=()=>Object.fromEntries(Object.entries(schema).filter(([,v])=>'default'in v).map(([k,v])=>[k,{...clone(v),value:clone(v.default)}]));
-function environment(raw,upgrade=false){
- const file={raw,etag:1,writes:0,hook:null,query_exists(){return this.raw!==undefined;},
+function environment(raw,upgrade=false,full=false){
+ const file={raw,etag:1,writes:0,hook:null,full,query_exists(){return this.raw!==undefined;},
   load_contents(){if(this.raw===undefined)throw new Error('missing');return [true,Buffer.from(this.raw),String(this.etag)];},
-  replace_contents(bytes,expected){if(this.hook){const h=this.hook;this.hook=null;h();}if(expected!==null&&expected!==String(this.etag))throw new Error('etag conflict');this.raw=String(bytes);this.etag++;this.writes++;return [true,String(this.etag)];},
+  // Gio semantics measured on GLib 2.84 and 2.88: closing commits whatever was written, even after a failed write, unless the close is cancelled.
+  open(expected){if(this.hook){const h=this.hook;this.hook=null;h();}if(expected!==null&&expected!==String(this.etag))throw new Error('etag conflict');
+   const target=this;let written='';return {
+    write_all(bytes){if(target.full)throw new Error('No space left on device');written=String(bytes);return [true,bytes.length];},
+    close(cancellable){if(cancellable?.cancelled)throw new Error('cancelled');target.raw=written;target.etag++;target.writes++;return true;},
+    get_etag(){return String(target.etag);}};},
+  replace(expected){return this.open(expected);},
+  create(){if(this.raw!==undefined)throw new Error('exists');const stream=this.open(null);this.raw='';return stream;},
+  delete(){this.raw=undefined;return true;},
   external(value){this.raw=typeof value==='string'?value:JSON.stringify(value);this.etag++;}};
  const errors=[];
  // Minimal Cinnamon 6.6.9 contracts: strict native range check, whole-cache save,
@@ -41,7 +49,7 @@ function environment(raw,upgrade=false){
  }
  const profileModule={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/panelProfiles.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText,{module:profileModule});
- const context={UUID:'adaptive-panel@mykesarria',Settings:{ExtensionSettings:NativeSettings},PanelProfiles:profileModule.exports,Gio:{FileCreateFlags:{NONE:0}},ByteArray:{fromString:s=>Buffer.from(s),toString:b=>String(b)},global:{logError:m=>errors.push(String(m))},module:{exports:{}}};
+ const context={UUID:'adaptive-panel@mykesarria',Settings:{ExtensionSettings:NativeSettings},PanelProfiles:profileModule.exports,Gio:{FileCreateFlags:{NONE:0},Cancellable:class{cancel(){this.cancelled=true;}}},ByteArray:{fromString:s=>Buffer.from(s),toString:b=>String(b)},global:{logError:m=>errors.push(String(m))},module:{exports:{}}};
  vm.runInNewContext(script,context);
  const changes=[];const c={settings:null,metadata:{uuid:'adaptive-panel@mykesarria'},_onLegacyPanelSettingChanged(){},_onSettingsChanged(){changes.push('global');},_onProfilesChanged(){changes.push('profiles');},_onPanelMenuSettingsChanged(){}};
  context.module.exports.call(c);
@@ -103,5 +111,13 @@ const fresh=environment(undefined);assert.ok(fresh.c.settings&&fresh.c.settings.
  e.c.settings.setValue('normal-opacity',31);assert.equal(e.read()['normal-opacity'].value,31);assert.equal(e.read()['window-corner-radius'].value,29);
  e.file.external('{damaged');const writes=e.file.writes;assert.throws(()=>e.c.settings.setValue('normal-opacity',47));assert.equal(e.file.raw,'{damaged');assert.equal(e.file.writes,writes);
  e.file.external({...d,'normal-opacity':{...d['normal-opacity'],value:31}});e.c.settings.setValue('normal-opacity',47);assert.equal(e.read()['normal-opacity'].value,47);
+}
+{
+ const e=environment(JSON.stringify(data())),original=e.file.raw;e.file.full=true;
+ assert.throws(()=>e.c.settings.setValue('normal-opacity',31),/No space left/);
+ assert.equal(e.file.raw,original,'a full disk must not replace the saved settings with a partial copy');
+ assert.equal(e.c.settings.getValue('normal-opacity'),75,'a failed write rolls back the cache');
+ e.file.full=false;e.c.settings.setValue('normal-opacity',31);assert.equal(e.read()['normal-opacity'].value,31,'saving works again once there is space');
+ const first=environment(undefined,false,true);assert.equal(first.file.raw,undefined,'a failed first installation leaves no empty file for the next start to refuse');
 }
 console.log('OK native settings: inclusive schema bounds, corrupt-file preservation, concurrent writers/callbacks, profile merge, etag conflict and retry');

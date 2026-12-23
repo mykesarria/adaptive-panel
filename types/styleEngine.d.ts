@@ -7,6 +7,7 @@ declare namespace AP {
         onError(message: string): void;
         /** True while a panel style write must not start an St CSS transition. */
         isTransitionSuppressed?(): boolean;
+        onTransitionSuppressed?(panelId: string): void;
     }
 
     interface StyleEngineInstance {

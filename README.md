@@ -31,10 +31,10 @@ Each panel profile can opt into custom indicators for Cinnamon's Window List and
 ## Platform status
 
 - Cinnamon 6.6.x / X11: validated.
-- Cinnamon 6.6.9 / Wayland: experimentally validated; Wayland remains experimental in Adaptive Panel while Cinnamon/Muffin upstream is still evolving.
-- Linux Mint 27 beta / Cinnamon 6.8.7 / Wayland: validated on real hardware; still experimental like all Wayland support, per the rule above.
-- Linux Mint 27 / X11: not yet validated on real hardware (only a nested-X11 rendering smoke test on Cinnamon 6.8.4).
-- Window Corners: opt-in/experimental on X11 and Wayland.
+- Linux Mint 27 / Cinnamon 6.8.7 / Wayland: stable, validated on real hardware. Suspend and resume has not been tested yet.
+- Cinnamon 6.6.9 / Wayland: works, but stays experimental, as Cinnamon itself labels that session.
+- Linux Mint 27 / Cinnamon 6.8.7 / X11: validated on real hardware. Suspend and resume has not been tested yet.
+- Window Corners: stable on X11 and Wayland, off by default. A rounded window that keeps changing, such as a video, can double the work of the graphics card. Still windows, and windows hidden behind a maximized or full-screen one, cost almost nothing.
 
 The public UUID is `adaptive-panel@mykesarria`. Source repository: `https://github.com/mykesarria/adaptive-panel`.
 

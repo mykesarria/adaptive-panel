@@ -90,7 +90,7 @@ msgstr ""
 msgid "Windows"
 msgstr ""
 
-msgid "Window corners (experimental)"
+msgid "Window corners"
 msgstr ""
 
 msgid "Maximized or fullscreen windows"
@@ -441,10 +441,10 @@ msgstr ""
 msgid "With a maximized or fullscreen window, removes only the edge offset. Length, margins, corners and shadow are preserved."
 msgstr ""
 
-msgid "Experimental compositor effect on X11 and Wayland. Wayland apps may already draw their own rounded corners; increasing the radius can clip further, while reducing it cannot restore transparent pixels the app did not draw. Does not change the GTK theme or click area."
+msgid "Compositor effect on X11 and Wayland. A rounded window that keeps changing, such as a video, can double the work of the graphics card; a still window, or one hidden behind a maximized or fullscreen one, costs almost nothing. Wayland apps may already draw their own rounded corners; increasing the radius can clip further, while reducing it cannot restore transparent pixels the app did not draw. Does not change the GTK theme or click area."
 msgstr ""
 
-msgid "Round windows (experimental)"
+msgid "Round windows"
 msgstr ""
 
 msgid "Skip maximized windows"

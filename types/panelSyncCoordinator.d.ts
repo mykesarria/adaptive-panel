@@ -19,6 +19,7 @@ declare namespace AP {
         isOverviewActive(): boolean;
         isOverviewTransitionActive(): boolean;
         isOverviewStyleDeferred?(): boolean;
+        onStyleDeferred?(panelId: string, mask: number): void;
         scheduleGeometrySettle(panelId: string | number): void;
         panelGeometryManager: PanelGeometryManagerInstance;
         panelPositionName(panel: Gjs.Panel): PanelPosition;

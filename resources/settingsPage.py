@@ -345,9 +345,20 @@ def _protect_settings_writes(settings):
             reloaded, current_contents, _current_etag = settings.file_obj.load_contents(None)
             if not reloaded or current_contents != contents:
                 raise ValueError("Settings changed before commit; retry the edit")
-            written, _etag = settings.file_obj.replace_contents(raw, etag, False, Gio.FileCreateFlags.NONE, None)
-            if not written:
-                raise OSError("Could not write the settings file")
+            stream = settings.file_obj.replace(etag, False, Gio.FileCreateFlags.NONE, None)
+            try:
+                if not stream.write_all(raw, None)[0]:
+                    raise OSError("Could not write the settings file")
+            except Exception:
+                # Only a cancelled close keeps the saved file: replace_contents() swaps in the partial copy when the disk is full.
+                cancelled = Gio.Cancellable()
+                cancelled.cancel()
+                try:
+                    stream.close(cancelled)
+                except Exception:
+                    pass
+                raise
+            stream.close(None)
             settings.settings = merged
         except Exception:
             try:
@@ -1132,7 +1143,7 @@ def _protect_local_settings(settings, parse_profiles, on_import_error=None, on_s
                     raise ValueError(f"Invalid setting: {key}")
             if "panel-profiles-json" in imported:
                 parse_profiles(imported["panel-profiles-json"]["value"])
-        except (ValueError, TypeError, OSError) as error:
+        except (ValueError, TypeError, OSError, RecursionError) as error:
             if on_import_error is None:
                 raise
             on_import_error(error)

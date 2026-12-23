@@ -19,8 +19,8 @@ LEGACY_UUID = 'adaptive-panel-transparency@local'
 I18N_LANGS = tuple(line.strip() for line in (ROOT / 'po/LINGUAS').read_text().splitlines() if line.strip() and not line.lstrip().startswith('#'))
 
 
-def run(command, expected=0):
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+def run(command, expected=0, cwd=None):
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30, cwd=cwd)
     if result.returncode != expected:
         raise AssertionError(f'{command}: exit {result.returncode}\n{result.stdout}')
     return result.stdout
@@ -34,14 +34,14 @@ def chown_tree(root, account):
         os.chown(f, account.pw_uid, account.pw_gid)
 
 
-def install(home, account, extra_env=None, expected=0):
+def install(home, account, extra_env=None, expected=0, script=INSTALLER, cwd=None):
     env_args = [f'HOME={home}']
     for key, value in (extra_env or {}).items():
         env_args.append(f'{key}={value}')
-    command = ['env', *env_args, 'bash', str(INSTALLER)]
+    command = ['env', *env_args, 'bash', str(script)]
     if os.geteuid() == 0:
         command = ['runuser', '-u', account.pw_name, '--'] + command
-    return run(command, expected=expected)
+    return run(command, expected=expected, cwd=cwd)
 
 
 def assert_runtime_matches_dist(target):
@@ -281,6 +281,33 @@ exit 1
             source_mo = ROOT / 'dist' / 'locale' / lang / 'LC_MESSAGES' / (UUID + '.mo')
             assert installed_mo.read_bytes() == source_mo.read_bytes()
         print('OK public UUID upgrade: preferences preserved; previous locale catalog backed up; new catalogs installed')
+
+        # The installer is usually run from the downloads folder. `python3 -` looks for
+        # modules there first, so a file another site saved as json.py must never run.
+        home = temp / 'planted'
+        downloads = home / 'Downloads'
+        downloads.mkdir(parents=True, mode=0o755)
+        fake_bin = home / 'test-bin'
+        fake_bin.mkdir()
+        fake_gsettings = fake_bin / 'gsettings'
+        fake_gsettings.write_text(f'#!/bin/sh\n[ "$1" = get ] && echo "[\'{LEGACY_UUID}\']"\nexit 0\n')
+        fake_gsettings.chmod(0o755)
+        planted_ran = home / 'planted-ran'
+        for module in ('json', 'ast', 'pathlib', 'gi'):
+            (downloads / f'{module}.py').write_text(f'open({str(planted_ran)!r}, "a").write("{module} ")\nraise ImportError\n')
+        saved = home / '.config/cinnamon/spices' / UUID / (UUID + '.json')
+        saved.parent.mkdir(parents=True)
+        saved.write_text('{"selected-panel-id":{"value":"7"}}\n')
+        chown_tree(home, account)
+        path = {'PATH': f'{fake_bin}:/usr/bin:/bin'}
+        out = install(home, account, path, cwd=downloads)
+        assert not planted_ran.exists(), planted_ran.read_text()
+        assert 'Estado habilitado do Cinnamon migrado' in out, 'both checks still run'
+        out = install(home, account, {**path, 'XDG_RUNTIME_DIR': str(home), 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/nonexistent'},
+                      script=home / '.local/share/cinnamon/extensions' / UUID / 'diagnose.sh', cwd=downloads)
+        assert not planted_ran.exists(), planted_ran.read_text()
+        assert 'painel selecionado no editor: 7' in out, 'the diagnosis still reads the settings'
+        print('OK installer and diagnose.sh never import modules from the folder they are run from')
 
         # A deliberately corrupted payload must fail integrity checks.
         corrupt = temp / 'corrupt.sh'

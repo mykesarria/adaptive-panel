@@ -140,11 +140,77 @@ const staleEffect = new Effect();
 orphanActor.add_effect_with_name('adaptive-panel-window-corners', staleEffect);
 windows = [orphanWin]; actors = [orphanActor];
 rounder.configure(settings); flush();
-assert.equal(rounder.getDiagnostics().status, 'experimental');
+assert.equal(rounder.getDiagnostics().status, 'active');
 assert.notEqual(orphanActor.get_effect('adaptive-panel-window-corners'), staleEffect);
 assert.equal(rounder.getDiagnostics().attachedEffects, 1);
 
 tracker.clear(); rounder.destroy(); registry.disconnectAll();
+
+// Muffin leaves out what a maximized or full-screen window hides, but always draws a window that has an
+// effect: six rounded windows behind a full-screen video took it from 60 to 35 frames per second.
+{
+    const timers = new Map(), soon = new Map(), removeIdle = mainloop.source_remove, main = imports.ui.main;
+    mainloop.timeout_add = (delay, fn) => { const id = ++nextSource; (delay < 100 ? soon : timers).set(id, fn); return id; };
+    mainloop.source_remove = id => { timers.delete(id); soon.delete(id); removeIdle(id); };
+    const fire = list => { for (const [id, fn] of [...list]) { list.delete(id); assert.equal(fn(), false); } flush(); };
+    const frames = () => { flush(); while (soon.size) fire(soon); }, calm = () => { frames(); fire(timers); frames(); };
+    for (const view of ['overview', 'expo']) { main[view] = new Signals(); main[view].visible = false; }
+    const place = (x, y, width, height, state = {}) => {
+        const win = Object.assign(new Window(), state); win.get_frame_rect = () => ({x, y, width, height});
+        return [win, new Actor(win)];
+    };
+    const [, back] = place(100, 100, 800, 600), [, side] = place(1800, 100, 400, 300), [, front] = place(300, 200, 500, 400);
+    const [big, bigActor] = place(0, 0, 1920, 1040, {maximized_horizontally: true, maximized_vertically: true});
+    const stack = [back, side, bigActor, front], rounded = () => [back, side, bigActor, front].map(actor => actor.effects.size).join('');
+    const corners = new WindowRounder(() => {}); actors = stack; corners.configure(settings); frames();
+    assert.equal(rounded(), '1101', 'the window that covers the others may still be opening: nothing changes yet');
+    calm(); assert.equal(rounded(), '0101', 'only a window that is completely hidden loses the effect');
+    assert.equal(corners.getDiagnostics().reasons.covered, 1); assert.equal(timers.size, 0, 'nothing keeps running');
+
+    actors = [side, bigActor, front, back]; globalObj.display.emit('restacked');
+    assert.equal(rounded(), '1101', 'a window brought to the front is rounded before it is drawn');
+    actors = stack; globalObj.display.emit('restacked'); calm(); assert.equal(rounded(), '0101');
+
+    globalObj.display.emit('restacked'); frames(); assert.equal(rounded(), '0101', 'a hidden window stays without the effect when something else changes');
+
+    const moved = (x, y) => { back.meta_window.get_frame_rect = () => ({x, y, width: 800, height: 600}); back.meta_window.emit('position-changed'); frames(); };
+    for (const [side, x, y] of [['right', 1500, 100], ['left', -50, 100], ['bottom', 100, 700], ['top', 100, -50]]) {
+        moved(x, y); assert.equal(rounded(), '1101', `sticks out on the ${side}`);
+        moved(100, 100); globalObj.display.emit('restacked'); calm(); assert.equal(rounded(), '0101');
+    }
+
+    for (const view of ['overview', 'expo']) { // Their miniatures show the hidden windows, corners included.
+        main[view].visible = true; main[view].emit('showing'); calm(); assert.equal(rounded(), '1101', view);
+        main[view].visible = false; main[view].emit('hidden'); frames(); assert.equal(rounded(), '1101', view);
+        calm(); assert.equal(rounded(), '0101', view);
+    }
+    const change = (state, signal, expected, text) => { Object.assign(big, state); big.emit(signal); frames(); assert.equal(rounded(), expected, text); };
+    change({minimized: true}, 'notify::minimized', '1101', 'minimized: the windows behind it show up at once');
+    change({minimized: false}, 'notify::minimized', '1101'); calm(); assert.equal(rounded(), '0101');
+    change({maximized_vertically: false}, 'notify::maximized-vertically', '1101', 'half the screen covers nothing');
+    change({fullscreen: true}, 'notify::fullscreen', '1101'); calm(); assert.equal(rounded(), '0101', 'full screen');
+    change({located_on_workspace: () => false}, 'workspace-changed', '1101', 'gone to another workspace');
+    change({located_on_workspace: () => true}, 'workspace-changed', '1101'); calm(); assert.equal(rounded(), '0101');
+    for (const [see, signal] of [[{get_opacity: () => 200}, 'notify::opacity'], [{get_opacity: () => 255, get_wm_class: () => 'Gnome-terminal'}, 'notify::wm-class']]) {
+        change(see, signal, '1101'); calm(); assert.equal(rounded(), '1101', 'a window that may be translucent hides nothing');
+    }
+    change({get_wm_class: () => 'firefox'}, 'size-changed', '1101'); calm(); assert.equal(rounded(), '0101');
+    big.closing = true; big.emit('unmanaging'); frames(); assert.equal(rounded(), '1101', 'closed');
+    big.closing = false; const [, again] = place(0, 0, 1920, 1040, {fullscreen: true}); actors = [back, side, again]; corners.configure(settings); frames();
+    assert.equal(timers.size, 1); corners.destroy(); assert.equal(timers.size, 0); assert.equal(back.effects.size, 0);
+    assert.equal(main.overview.handlers.size + main.expo.handlers.size, 0);
+
+    // The first frame of each new effect is slow: many at once would stall the animation that shows them.
+    const crowd = Array.from({length: 5}, (_, k) => place(50 * k, 40 * k, 700, 500)[1]), many = new WindowRounder(() => {});
+    actors = crowd; many.configure(settings); flush();
+    assert.equal(crowd.map(actor => actor.effects.size).join(''), '00011', 'two at a time, from the front');
+    assert.equal(many.getDiagnostics().reasons.queued, 3);
+    fire(soon); assert.equal(crowd.map(actor => actor.effects.size).join(''), '01111');
+    fire(soon); assert.equal(crowd.map(actor => actor.effects.size).join(''), '11111'); assert.equal(soon.size, 0);
+    many.configure({...settings, radius: 20}); flush(); assert.equal(soon.size, 0, 'windows that are already rounded do not wait');
+    actors = [...crowd, place(9, 9, 700, 500)[1], place(8, 8, 700, 500)[1], place(7, 7, 700, 500)[1]]; many.configure(settings); flush();
+    assert.equal(soon.size, 1); many.destroy(); assert.equal(soon.size, 0);
+}
 assert.equal(sources.size, 0);
 assert.equal(globalObj.display.handlers.size, 0); assert.equal(globalObj.window_manager.handlers.size, 0);
 console.log('OK window lifecycle: 100 open/close cycles, cached monitor cleanup, finalized-object guards and no retained listeners or idle sources');

@@ -195,6 +195,7 @@ declare namespace Gjs {
         located_on_workspace?(workspace: Workspace): boolean;
         get_wm_class?(): string | null;
         get_wm_class_instance?(): string | null;
+        get_opacity?(): number;
     }
     interface WindowActor extends Actor {
         meta_window?: Window | null;
@@ -249,10 +250,18 @@ declare namespace Gjs {
         export(connection: unknown, path: string): void;
         unexport(): void;
     }
+    interface GioCancellable { cancel(): void; }
+    interface GioFileOutputStream {
+        write_all(contents: Uint8Array, cancellable: null): [boolean, number];
+        close(cancellable: GioCancellable | null): boolean;
+        get_etag(): string | null;
+    }
     interface GioFile {
         query_exists(cancellable: null): boolean;
         load_contents(cancellable: null): [boolean, Uint8Array, string | null];
-        replace_contents(contents: Uint8Array, etag: string | null, makeBackup: boolean, flags: number, cancellable: null): [boolean, string | null];
+        create(flags: number, cancellable: null): GioFileOutputStream;
+        replace(etag: string | null, makeBackup: boolean, flags: number, cancellable: null): GioFileOutputStream;
+        delete(cancellable: null): boolean;
         replace_contents_async(
             contents: Uint8Array,
             etag: string | null,
@@ -384,6 +393,7 @@ declare namespace Gjs {
                     wrapJSObject(xml: string, methods: Record<string, (...args: never[]) => string | number>): GioDBusExportedObject;
                 };
                 File: { new_for_path(path: string): GioFile };
+                Cancellable: new () => GioCancellable;
                 FileCreateFlags: { REPLACE_DESTINATION: number; NONE: number };
             };
             GObject: GObject;
@@ -412,6 +422,7 @@ declare namespace Gjs {
                 Canvas?: new () => Canvas;
                 Color: { from_string(value: string): [boolean, Color | null] };
                 ActorBox: (new () => ActorBox) & { new?(x1: number, y1: number, x2: number, y2: number): ActorBox };
+                EffectPaintFlags?: { ACTOR_DIRTY: number };
                 FeatureFlags?: { SHADERS_GLSL: number };
                 feature_available?(feature: number): boolean;
             };

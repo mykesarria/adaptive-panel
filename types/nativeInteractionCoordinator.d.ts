@@ -24,6 +24,7 @@ declare namespace AP {
         isEnabled(): boolean;
         readPanelEditMode(): boolean;
         syncAll(force: boolean, globalMask?: number, panelMasks?: Map<string, number> | null): void;
+        syncPending(mask: number): void;
         invalidateWindowSnapshot(): void;
         watchExistingWindows(): void;
         prepareTopologyChange(): void;
@@ -51,7 +52,7 @@ declare namespace AP {
         cancelProfileSettledSync(): void;
         onPanelEditModeChanged(): void;
         syncPanelEditPreview(force?: boolean): void;
-        syncShellView(globalMask?: number): void;
+        syncShellView(pendingOnly?: boolean): void;
         deferSync(force: boolean, globalMask?: number, panelMasks?: Map<string, number> | null): boolean;
         reconcileAfterOwnership(context: string): void;
         beginWorkspaceSwitch(windowActors?: Gjs.WindowActor[]): void;

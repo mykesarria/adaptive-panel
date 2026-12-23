@@ -526,6 +526,34 @@ function restorePanelGeometryWrites(panel: Gjs.Panel): void {
     record.restore();
 }
 
+function naturalLength(actor: Gjs.Actor | null | undefined, vertical: boolean): number {
+    const sizes = vertical ? actor?.get_preferred_height?.(-1) : actor?.get_preferred_width?.(-1);
+    return Math.max(0, Number(sizes?.[1]) || Number(sizes?.[0]) || 0);
+}
+
+/**
+ * The window list of Cinnamon 6.8 shows scroll arrows while its buttons do not fit.
+ * A dock that grows to fit loses them, so they only borrow its padding: counting
+ * them made the dock overshoot and shrink back each time a window opened.
+ */
+function getScrollArrowsLength(panel: Gjs.Panel, vertical: boolean, padding: number): number {
+    let length = 0;
+    const zones = getPanelZones(panel);
+    for (const zone of [zones.start, zones.center, zones.end]) {
+        for (const applet of zone?.get_children?.() ?? []) {
+            if (applet._applet?._uuid !== "grouped-window-list@cinnamon.org")
+                continue;
+            for (const list of applet.get_children()) {
+                const parts = list.get_children?.() ?? [];
+                for (const part of new Set([parts[0], parts[parts.length - 1]]))
+                    if (part?.visible && part.get_style_class_name?.()?.includes("grouped-window-list-scrollbox-button"))
+                        length += naturalLength(part, vertical);
+            }
+        }
+    }
+    return Math.min(length, 2 * padding);
+}
+
 function syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, desired?: () => Gjs.Rect | null, onContentLength?: () => void): void {
     const panels = getPanels();
     for (const previous of floatingPanels) {
@@ -555,14 +583,10 @@ function syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, de
         if (panelLayouts.get(panel) !== record || isPanelEditMode())
             return original.call(panel, length, crossSize, vertical);
         const zones = getPanelZones(panel);
-        const natural = (actor: Gjs.Actor | null): number => {
-            // Reuse Cinnamon's cached unconstrained request during native allocation.
-            const sizes = vertical ? actor?.get_preferred_height?.(-1) : actor?.get_preferred_width?.(-1);
-            return Math.max(0, Number(sizes?.[1]) || Number(sizes?.[0]) || 0);
-        };
-        const first = natural(zones.start), center = natural(zones.center), last = natural(zones.end);
+        // Reuse Cinnamon's cached unconstrained request during native allocation.
+        const first = naturalLength(zones.start, vertical), center = naturalLength(zones.center, vertical), last = naturalLength(zones.end, vertical);
         const margin = Math.max(0, record.padding) * (Number(global.ui_scale) || 1);
-        const wanted = first + center + last + 2 * margin;
+        const wanted = first + center + last + 2 * margin - getScrollArrowsLength(panel, vertical, margin);
         // The centre zone fills what the ends leave, so a smaller request moves no
         // allocation and emits no signal. Report each new length once: a clamped dock never fits.
         if (Math.abs(wanted - length) < 1) {
@@ -660,6 +684,7 @@ var api = {
     setPanelSlideActive,
     isDragging,
     isPointerBusy,
+    getScrollArrowsLength,
     syncPanelLayout,
     restorePanelLayout,
     restoreAllPanelLayouts,

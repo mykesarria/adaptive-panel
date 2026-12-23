@@ -113,11 +113,12 @@ declare namespace AP {
         signals: Connection[];
         effect: MaskEffect | null;
         reason: string;
+        covers?: boolean;
         windowInfo?: WindowInfo;
     }
     interface RounderDiagnostics {
         enabled: boolean;
-        status: 'unavailable' | 'experimental';
+        status: 'unavailable' | 'active';
         backend: string;
         trackedWindows: number;
         attachedEffects: number;

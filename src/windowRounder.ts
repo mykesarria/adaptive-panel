@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
- * Adaptive Panel - optional, experimental compositor window corner mask.
+ * Adaptive Panel - optional compositor window corner mask, off by default.
  * Supports Cinnamon on X11 and Wayland through Meta.WindowActor + Cinnamon.GLSLEffect.
  * No GTK theme changes, no native input-region changes, no background process.
  * The effect is attached to the whole Meta.WindowActor. Using the top-level
@@ -20,14 +20,24 @@ const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
 const Policy = localModules?.windowPolicy ?? require("./windowPolicy");
 const EFFECT_NAME = "adaptive-panel-window-corners";
 const PREFIX = "[adaptive-panel@mykesarria]";
+// Time without changes before a hidden window loses its effect: no animation still shows it.
+const COVERED_DELAY_MS = 1000;
+// A new effect makes its first frame 2 to 6 ms longer: many windows get theirs over some frames.
+const NEW_EFFECTS_PER_PASS = 2;
+const NEXT_EFFECTS_MS = 17;
+// Muffin cannot tell whether a program draws its window translucent. Terminals often do.
+const TRANSLUCENT_CLASS = /term|konsole|tilix|kitty|alacritty|ghostty|ptyxis|guake|yakuake|rxvt|foot/i;
 
 // Signed distance to a circular rounded rectangle, with a one-pixel AA edge.
+// ap_texel is one texture pixel in window coordinates (0.5 on a scale-2 monitor).
+// Half of it on each side is the widest antialiasing that leaves straight edges native.
 // Cinnamon.GLSLEffect uses straight-alpha blending; convert the premultiplied
 // offscreen color back to straight RGB before applying the new alpha mask.
 const DECLARATIONS = `
 uniform vec4 ap_paint_rect;
 uniform vec4 ap_frame_rect;
 uniform float ap_radius;
+uniform float ap_texel;
 uniform float ap_clip_enabled;
 uniform float ap_panel_clip;
 `;
@@ -54,9 +64,10 @@ if (ap_clip_enabled > 0.5 && ap_radius > 0.0) {
     vec2 ap_delta = ap_p - ap_center;
     vec2 ap_abs = abs(ap_delta);
     // Keep antialiasing at the frame edges and corner tangents; other pixels are native.
-    bool ap_corner_pixel = ap_abs.x > ap_half.x - ap_r - 2.0 && ap_abs.y > ap_half.y - ap_r - 2.0;
+    bool ap_corner_pixel = ap_abs.x > ap_half.x - ap_r - 2.0 * ap_texel &&
+        ap_abs.y > ap_half.y - ap_r - 2.0 * ap_texel;
     bool ap_frame_edge = ap_panel_clip < 0.5 &&
-        (abs(ap_abs.x - ap_half.x) < 2.0 || abs(ap_abs.y - ap_half.y) < 2.0);
+        (abs(ap_abs.x - ap_half.x) < 2.0 * ap_texel || abs(ap_abs.y - ap_half.y) < 2.0 * ap_texel);
     if (ap_corner_pixel || ap_frame_edge) {
     vec2 ap_q_round = ap_abs - (ap_half - vec2(ap_r));
     float ap_round_distance = length(max(ap_q_round, vec2(0.0))) +
@@ -65,7 +76,7 @@ if (ap_clip_enabled > 0.5 && ap_radius > 0.0) {
     if (ap_panel_clip > 0.5) {
         // Clip corner overflow, preserving icon magnification along straight edges.
         if (ap_abs.x > ap_half.x - ap_r && ap_abs.y > ap_half.y - ap_r)
-            ap_target_alpha *= 1.0 - smoothstep(-0.75, 0.75, ap_round_distance);
+            ap_target_alpha *= 1.0 - smoothstep(-0.75 * ap_texel, 0.75 * ap_texel, ap_round_distance);
     } else {
     bool ap_inside_frame_box = ap_p.x >= ap_origin.x && ap_p.y >= ap_origin.y &&
         ap_p.x <= ap_origin.x + ap_extent.x && ap_p.y <= ap_origin.y + ap_extent.y;
@@ -77,7 +88,7 @@ if (ap_clip_enabled > 0.5 && ap_radius > 0.0) {
     // edge one weight becomes 1 and the sample maps back to the original texel.
     float ap_shadow_distance = max(ap_round_distance, 0.0);
     float ap_sample_distance = ap_inside_frame_box
-        ? max(ap_shadow_distance, 0.75)
+        ? max(ap_shadow_distance, 0.75 * ap_texel)
         : ap_shadow_distance;
     vec2 ap_corner_vector = max(ap_q_round, vec2(0.0));
     float ap_corner_length = length(ap_corner_vector);
@@ -137,13 +148,9 @@ if (ap_clip_enabled > 0.5 && ap_radius > 0.0) {
         ap_weight_sum;
 
     if (ap_inside_frame_box) {
-        // Derivative-aware antialiasing keeps the tangent between a straight edge
-        // and the circular arc subpixel-continuous at fractional coordinates.
-#ifdef GL_ES
-        float ap_aa = 0.75;
-#else
-        float ap_aa = clamp(fwidth(ap_round_distance) * 0.70, 0.58, 1.10);
-#endif
+        // Half a pixel measured along the corner normal: exact on straight edges and
+        // wider on the diagonal, so the tangent between edge and arc is continuous.
+        float ap_aa = 0.5 * ap_texel * ap_weight_sum;
         float ap_content_coverage = 1.0 - smoothstep(-ap_aa, ap_aa, ap_round_distance);
         float ap_content_alpha = ap_source_alpha * ap_content_coverage;
 
@@ -266,14 +273,18 @@ function localPaintRect(before: number[] | null, after: number[] | null, texture
     return rect.every(Number.isFinite) ? rect as AP.RectVector : null;
 }
 
-function readModelview(paintContext: unknown): number[] | null {
+// Returns Cogl's own copy of the matrix. Converting it reads 16 fields through
+// introspection, by far the most expensive step of a paint: do it only when needed.
+function modelviewOf(paintContext: unknown): unknown {
     if (!paintContext || typeof (paintContext as Gjs.PaintContext).get_framebuffer !== "function")
         return null;
     const framebuffer = (paintContext as Gjs.PaintContext).get_framebuffer!();
     return framebuffer && typeof framebuffer.get_modelview_matrix === "function"
-        ? matrixValues(framebuffer.get_modelview_matrix()) : null;
+        ? framebuffer.get_modelview_matrix() : null;
 }
 
+const ACTOR_DIRTY = Number(Clutter.EffectPaintFlags?.ACTOR_DIRTY ?? 1);
+const NOT_MEASURED = {};
 let MaskClass: AP.MaskConstructor | null = null;
 function getMaskClass(): AP.MaskConstructor {
     if (MaskClass)
@@ -290,7 +301,9 @@ function getMaskClass(): AP.MaskConstructor {
         declare _uniformCache: Record<string, number[]>;
         declare _frame: AP.RectVector | null;
         declare _radius: number;
-        declare _beforeModelview: number[] | null;
+        declare _beforeModelview: unknown;
+        declare _panelClip: boolean;
+        declare _positionDependent: boolean;
         declare _paintRect: AP.RectVector | null;
         declare _textureSize: number[] | null;
         declare _paintStatus: AP.PaintStatus;
@@ -304,11 +317,13 @@ function getMaskClass(): AP.MaskConstructor {
             this._frame = null;
             this._radius = 0;
             this._beforeModelview = null;
+            this._panelClip = false;
+            this._positionDependent = false;
             this._paintRect = null;
             this._textureSize = null;
             this._paintStatus = "not-painted";
             this._paintError = null;
-            for (let key of ["ap_paint_rect", "ap_frame_rect", "ap_radius", "ap_clip_enabled", "ap_panel_clip"])
+            for (let key of ["ap_paint_rect", "ap_frame_rect", "ap_radius", "ap_texel", "ap_clip_enabled", "ap_panel_clip"])
                 this._locations[key] = this.get_uniform_location(key);
             this._uniform("ap_clip_enabled", [0]);
             this._uniform("ap_panel_clip", [0]);
@@ -329,9 +344,16 @@ function getMaskClass(): AP.MaskConstructor {
             this._uniformCache[name] = values.slice();
         }
         setPanelClip(): void {
+            // Animated icons can shift a panel's texture without changing its size:
+            // its paint area is measured on every paint, never kept.
+            this._panelClip = true;
             this._uniform("ap_panel_clip", [1]);
         }
         updateFrame(frame: AP.RectVector, radius: number): void {
+            // Called for every move and resize. Whole-pixel moves keep the local paint
+            // area; on a fractional scale its native rounding follows the position.
+            if (this._positionDependent)
+                this._paintRect = null;
             if (this._frame && this._radius === radius && frame.every((value, i) => value === this._frame![i]))
                 return;
             this._frame = frame.slice() as AP.RectVector;
@@ -344,7 +366,9 @@ function getMaskClass(): AP.MaskConstructor {
             // necessarily redraw its surface, but the screen translation changes.
             const previous = this._beforeModelview;
             try {
-                this._beforeModelview = readModelview(args[0]);
+                // Not dirty: Clutter only draws the ready texture, whose area is already known.
+                const ready = !this._panelClip && this._paintRect && typeof args[1] === "number" && !(args[1] & ACTOR_DIRTY);
+                this._beforeModelview = ready ? NOT_MEASURED : modelviewOf(args[0]);
             } catch (e) {
                 this._beforeModelview = null;
             }
@@ -370,17 +394,29 @@ function getMaskClass(): AP.MaskConstructor {
                 if (rect)
                     size = rect.slice(2);
             }
-            const after = readModelview(paintContext);
-            if (!this._beforeModelview || !after)
+            // Same texture size, same place in the window: nothing to work out again.
+            if (!this._panelClip && size && this._paintRect && this._textureSize && size[0] === this._textureSize[0] && size[1] === this._textureSize[1])
+                return this._paintRect;
+            if (this._beforeModelview === NOT_MEASURED) {
+                // The texture was rebuilt without notice: measure it in a full paint.
+                this._paintRect = null;
+                this._paintStatus = "waiting-for-texture";
+                this.queue_repaint();
+                return null;
+            }
+            const before = matrixValues(this._beforeModelview), after = matrixValues(modelviewOf(paintContext));
+            if (!before || !after)
                 throw new Error("Cogl modelview is not available for local window masking; keeping native windows");
             if (!size) {
                 this._paintStatus = "waiting-for-texture";
                 return null;
             }
-            const rect = localPaintRect(this._beforeModelview, after, size);
+            const rect = localPaintRect(before, after, size);
             if (rect) {
                 this._textureSize = size;
                 this._paintRect = rect;
+                const scale = size[0]! / rect[2];
+                this._positionDependent = Math.abs(scale - Math.round(scale)) > 0.001;
             } else {
                 this._paintStatus = "suspended-transform";
             }
@@ -413,6 +449,7 @@ function getMaskClass(): AP.MaskConstructor {
                         this._uniform("ap_paint_rect", rect);
                         this._uniform("ap_frame_rect", this._frame);
                         this._uniform("ap_radius", [this._radius]);
+                        this._uniform("ap_texel", [rect[2] / this._textureSize![0]!]);
                         this._uniform("ap_clip_enabled", [1]);
                         this._paintStatus = "mask-submitted";
                     } else {
@@ -445,6 +482,15 @@ function getMaskClass(): AP.MaskConstructor {
     return MaskClass;
 }
 
+function contains(outer: Gjs.Rect, inner: Gjs.Rect): boolean {
+    return inner.x >= outer.x && inner.y >= outer.y &&
+        inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+}
+
+function fillsMonitor(win: Gjs.Window | null): boolean {
+    return !!win && (Policy.isFullscreen(win) || Policy.isFullyMaximized(win));
+}
+
 class WindowRounder implements AP.Rounder {
     declare _Mask: AP.MaskConstructor;
     declare _sessionType: string;
@@ -453,6 +499,8 @@ class WindowRounder implements AP.Rounder {
     declare _closing: WeakSet<Gjs.Window>;
     declare _signals: AP.Connection[];
     declare _idle: number;
+    declare _calmTimer: number;
+    declare _covering: boolean;
     declare _pendingRecords: Set<AP.WindowRecord> | null;
     declare _dead: boolean;
     declare _failed: string | null;
@@ -478,6 +526,8 @@ class WindowRounder implements AP.Rounder {
         this._closing = new WeakSet();
         this._signals = [];
         this._idle = 0;
+        this._calmTimer = 0;
+        this._covering = false;
         this._pendingRecords = new Set();
         this._dead = false;
         this._failed = null;
@@ -493,6 +543,11 @@ class WindowRounder implements AP.Rounder {
             this._queue(this._records.get(actor as Gjs.WindowActor)));
         this._connect(this._signals, global.workspace_manager, "active-workspace-changed", queue);
         this._connect(this._signals, Main.layoutManager, "monitors-changed", queue);
+        // Without waiting: a hidden window brought to the front is rounded before it is drawn.
+        this._connect(this._signals, global.display, "restacked", () => { if (this._covering) this._run(null); });
+        for (const view of [Main.overview, Main.expo])
+            for (const signal of ["showing", "hidden"])
+                this._connect(this._signals, view, signal, queue);
     }
     _connect(list: AP.Connection[], obj: Gjs.SignalEmitter | null | undefined, signal: string, callback: Gjs.SignalCallback): void {
         if (!obj || typeof obj.connect !== "function")
@@ -517,7 +572,7 @@ class WindowRounder implements AP.Rounder {
         this._exclusions = Policy.parseExclusions(settings.exclude);
         this._queue();
     }
-    _queue(record?: AP.WindowRecord): void {
+    _queue(record?: AP.WindowRecord, delay = 0): void {
         if (this._dead || this._failed)
             return;
         if (record)
@@ -526,16 +581,29 @@ class WindowRounder implements AP.Rounder {
             this._pendingRecords = null;
         if (this._idle)
             return;
-        this._idle = Mainloop.idle_add(() => {
+        const run = () => {
             this._idle = 0;
             const pending = this._pendingRecords;
             this._pendingRecords = new Set();
-            if (!this._dead) {
-                try { this._reconcile(pending); }
-                catch (e) { this._fail(String(e)); }
-            }
+            this._run(pending);
             return false;
-        });
+        };
+        this._idle = delay ? Mainloop.timeout_add(delay, run) : Mainloop.idle_add(run);
+    }
+    _run(pending: Set<AP.WindowRecord> | null, calm = false): void {
+        if (this._dead)
+            return;
+        try { this._reconcile(pending, calm); }
+        catch (e) { this._fail(String(e)); }
+    }
+    _waitForCalm(waiting: boolean): void {
+        if (this._calmTimer)
+            Mainloop.source_remove(this._calmTimer);
+        this._calmTimer = waiting ? Mainloop.timeout_add(COVERED_DELAY_MS, () => {
+            this._calmTimer = 0;
+            this._run(null, true);
+            return false;
+        }) : 0;
     }
     _fail(message: string): void {
         if (this._failed || this._dead)
@@ -580,7 +648,7 @@ class WindowRounder implements AP.Rounder {
             if (!record.alive || this._dead || this._failed) return;
             if (actor.is_finalized?.() || win.is_finalized?.()) return;
             if (!record.effect) {
-                if (record.reason === "waiting-for-allocation") this._queue(record);
+                if (record.reason === "waiting-for-allocation" || record.reason === "covered") this._queue(record);
                 return;
             }
             try { this._updateFrame(record); }
@@ -591,7 +659,7 @@ class WindowRounder implements AP.Rounder {
         for (let signal of ["size-changed", "workspace-changed", "monitor-changed",
             "notify::maximized-horizontally", "notify::maximized-vertically",
             "notify::fullscreen", "notify::tile-type", "notify::tile-mode", "notify::minimized",
-            "notify::wm-class", "notify::wm-class-instance"])
+            "notify::wm-class", "notify::wm-class-instance", "notify::opacity"])
             this._connect(record.signals, win, signal, () => this._queue(record));
         for (let signal of ["first-frame", "effects-completed", "notify::visible"])
             this._connect(record.signals, actor, signal, () => this._queue(record));
@@ -603,18 +671,21 @@ class WindowRounder implements AP.Rounder {
         const type = win.get_window_type();
         if (![Meta.WindowType.NORMAL, Meta.WindowType.DIALOG, Meta.WindowType.MODAL_DIALOG, Meta.WindowType.UTILITY].includes(type))
             return "window-type";
-        if (Policy.isFullscreen(win))
-            return "fullscreen";
         if (win.minimized || record.actor!.visible === false || Policy.showingDesktop(workspace))
             return "hidden";
         if (typeof win.showing_on_its_workspace === "function" && !win.showing_on_its_workspace())
             return "hidden";
         if (workspace && typeof win.located_on_workspace === "function" && !win.located_on_workspace(workspace))
             return "other-workspace";
-        if (this._settings.skipMaximized && Policy.maximizedAxes(win).some(Boolean))
+        if (Policy.isFullscreen(win))
+            return "fullscreen";
+        // Muffin also reports a tiled window as maximized vertically: decide tiling first.
+        if (Policy.isTiled(win) && !Policy.isFullyMaximized(win)) {
+            if (this._settings.skipTiled)
+                return "tiled";
+        } else if (this._settings.skipMaximized && Policy.maximizedAxes(win).some(Boolean)) {
             return "maximized";
-        if (this._settings.skipTiled && Policy.isTiled(win))
-            return "tiled";
+        }
         const wmClass = typeof win.get_wm_class === "function" ? win.get_wm_class() : "";
         const instance = typeof win.get_wm_class_instance === "function" ? win.get_wm_class_instance() : "";
         if ([wmClass, instance].some(value => this._exclusions.has(String(value || "").toLowerCase())))
@@ -622,6 +693,16 @@ class WindowRounder implements AP.Rounder {
         if (this._settings.radius <= 0)
             return "radius-zero";
         return null;
+    }
+    /**
+     * Whether nothing behind this window is visible. Muffin leaves out windows hidden like
+     * that, but always draws one that has an effect: six of them behind a full-screen video
+     * took it from 60 to 35 frames per second.
+     */
+    _covers(record: AP.WindowRecord): boolean {
+        const win = record.win!;
+        return (record.reason === "maximized" || record.reason === "fullscreen") && fillsMonitor(win) &&
+            (win.get_opacity?.() ?? 255) === 255 && !TRANSLUCENT_CLASS.test(win.get_wm_class?.() || "");
     }
     _removeEffect(record: AP.WindowRecord): void {
         if (!record.effect)
@@ -662,14 +743,18 @@ class WindowRounder implements AP.Rounder {
             [frame.x - buffer.x, frame.y - buffer.y, frame.width, frame.height],
             Math.max(0, Math.min(48, this._settings.radius)) * (Number(global.ui_scale) || 1));
     }
-    _reconcile(pending: Set<AP.WindowRecord> | null = null): void {
+    _reconcile(pending: Set<AP.WindowRecord> | null = null, calm = false): void {
         if (this._failed) {
+            this._waitForCalm(false);
             this._disconnect(this._signals);
             for (const record of Array.from(this._records.values()))
                 this._forget(record);
             this._onChanged();
             return;
         }
+        // A window that hides others, or is hidden by one, changes more than its own effect.
+        if (pending && Array.from(pending).some(record => record.covers || record.reason === "covered" || fillsMonitor(record.win)))
+            pending = null;
         const candidates = pending ? Array.from(pending, record => record.actor).filter(
             (actor): actor is Gjs.WindowActor => !!actor && this._records.has(actor)) : this._actors();
         const actors = candidates.filter(actor => !actor.is_finalized?.() && !actor.is_destroyed?.());
@@ -685,8 +770,11 @@ class WindowRounder implements AP.Rounder {
                 }
             }
         }
-        for (const actor of actors) {
-            let win;
+        // Overview and Expo show the hidden windows too, corners included.
+        const covers: Gjs.Rect[] = [], miniatures = !!(Main.overview?.visible || Main.expo?.visible);
+        let waiting = false, added = 0, queued = false;
+        for (const actor of pending ? actors : actors.reverse()) { // From the front to the back.
+            let win: Gjs.Window | null;
             try {
                 win = actor.meta_window || actor.get_meta_window();
                 if (!win || this._closing.has(win) || win.is_finalized?.())
@@ -700,10 +788,25 @@ class WindowRounder implements AP.Rounder {
                     maximized: Policy.maximizedAxes(win).some(Boolean),
                     fullscreen: Policy.isFullscreen(win)
                 };
-                const reason = this._reason(record, workspace);
+                let reason = this._reason(record, workspace);
+                if (!reason && covers.length) {
+                    const frame = win.get_frame_rect();
+                    if (covers.some(cover => contains(cover, frame))) {
+                        if (calm || record.reason === "covered") reason = "covered";
+                        else waiting = true;
+                    }
+                }
                 record.reason = reason || "attached";
+                record.covers = !miniatures && this._covers(record);
+                if (record.covers)
+                    covers.push(win.get_frame_rect());
                 if (reason) {
                     this._removeEffect(record);
+                    continue;
+                }
+                if (!record.effect && ++added > NEW_EFFECTS_PER_PASS) {
+                    record.reason = "queued";
+                    queued = true;
                     continue;
                 }
                 this._updateFrame(record);
@@ -713,6 +816,12 @@ class WindowRounder implements AP.Rounder {
                 return;
             }
         }
+        if (!pending) {
+            this._covering = covers.length > 0;
+            this._waitForCalm(waiting);
+        }
+        if (queued)
+            this._queue(undefined, NEXT_EFFECTS_MS);
         this._onChanged();
     }
     getDiagnostics(includeWindows = true): AP.RounderDiagnostics {
@@ -732,7 +841,7 @@ class WindowRounder implements AP.Rounder {
         }
         return {
             enabled: true,
-            status: this._failed ? "unavailable" : "experimental",
+            status: this._failed ? "unavailable" : "active",
             backend: `Cinnamon.GLSLEffect / Meta.WindowActor (${this._sessionType})`,
             trackedWindows: this._records.size,
             attachedEffects: attached,
@@ -753,6 +862,7 @@ class WindowRounder implements AP.Rounder {
             Mainloop.source_remove(this._idle);
             this._idle = 0;
         }
+        this._waitForCalm(false);
         this._disconnect(this._signals);
         for (const record of Array.from(this._records.values()))
             this._forget(record);

@@ -15,6 +15,7 @@ declare namespace AP {
         setPanelSlideActive(actor: Gjs.Actor, active: boolean): void;
         isDragging(): boolean;
         isPointerBusy(panelOnly?: boolean, ignorePanelMenu?: Gjs.Panel): boolean;
+        getScrollArrowsLength(panel: Gjs.Panel, vertical: boolean, padding: number): number;
         syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, desired?: () => Gjs.Rect | null, onContentLength?: () => void): void;
         restorePanelLayout(panel: Gjs.Panel | string): void;
         restoreAllPanelLayouts(): void;

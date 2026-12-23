@@ -70,8 +70,8 @@ msgstr "Observaciones"
 msgid "Windows"
 msgstr "Ventanas"
 
-msgid "Window corners (experimental)"
-msgstr "Esquinas de ventanas (experimental)"
+msgid "Window corners"
+msgstr "Esquinas de ventanas"
 
 msgid "Maximized or fullscreen windows"
 msgstr "Ventanas maximizadas o a pantalla completa"
@@ -205,11 +205,11 @@ msgstr "Acoplar al borde"
 msgid "With a maximized or fullscreen window, removes only the edge offset. Length, margins, corners and shadow are preserved."
 msgstr "Con una ventana maximizada o a pantalla completa, elimina solo la separación del borde. Se conservan la longitud, los márgenes, las esquinas y la sombra."
 
-msgid "Experimental compositor effect on X11 and Wayland. Wayland apps may already draw their own rounded corners; increasing the radius can clip further, while reducing it cannot restore transparent pixels the app did not draw. Does not change the GTK theme or click area."
-msgstr "Efecto experimental del compositor en X11 y Wayland. Las aplicaciones Wayland pueden dibujar ya sus propias esquinas redondeadas; aumentar el radio puede recortar aún más, mientras que reducirlo no puede restaurar píxeles transparentes que la aplicación no dibujó. No cambia el tema GTK ni el área de clic."
+msgid "Compositor effect on X11 and Wayland. A rounded window that keeps changing, such as a video, can double the work of the graphics card; a still window, or one hidden behind a maximized or fullscreen one, costs almost nothing. Wayland apps may already draw their own rounded corners; increasing the radius can clip further, while reducing it cannot restore transparent pixels the app did not draw. Does not change the GTK theme or click area."
+msgstr "Efecto del compositor en X11 y Wayland. Una ventana redondeada que cambia todo el tiempo, como un vídeo, puede duplicar el trabajo de la tarjeta gráfica; una ventana quieta, u oculta detrás de una maximizada o a pantalla completa, casi no cuesta nada. Las aplicaciones Wayland pueden dibujar ya sus propias esquinas redondeadas; aumentar el radio puede recortar aún más, mientras que reducirlo no puede restaurar píxeles transparentes que la aplicación no dibujó. No cambia el tema GTK ni el área de clic."
 
-msgid "Round windows (experimental)"
-msgstr "Redondear ventanas (experimental)"
+msgid "Round windows"
+msgstr "Redondear ventanas"
 
 msgid "Skip maximized windows"
 msgstr "Ignorar ventanas maximizadas"

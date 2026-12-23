@@ -31,9 +31,9 @@ Na aba **Estilo**, cada perfil de painel pode ativar indicadores personalizados 
 ## Plataformas
 
 - Cinnamon 6.6.x / X11: validado.
-- Cinnamon 6.6.9 / Wayland: validado experimentalmente; não será classificado como estável antes da estabilização upstream Cinnamon/Muffin.
-- Linux Mint 27 beta / Cinnamon 6.8.7 / Wayland: validado em máquina real; segue experimental como todo Wayland, pela regra acima.
-- Linux Mint 27 / X11: ainda não validado em máquina real (só um teste de renderização em X11 aninhado no Cinnamon 6.8.4).
-- Cantos das janelas: recurso opt-in/experimental em X11 e Wayland.
+- Linux Mint 27 / Cinnamon 6.8.7 / Wayland: estável, validado em máquina real. Suspender e retomar ainda não foi testado.
+- Cinnamon 6.6.9 / Wayland: funciona, mas segue experimental, como o próprio Cinnamon classifica essa sessão.
+- Linux Mint 27 / Cinnamon 6.8.7 / X11: validado em máquina real. Suspender e retomar ainda não foi testado.
+- Cantos das janelas: estável em X11 e Wayland, desligado por padrão. Uma janela arredondada que muda o tempo todo, como um vídeo, pode dobrar o trabalho da placa de vídeo. Janelas paradas, ou escondidas atrás de uma maximizada ou em tela cheia, quase não custam nada.
 
 UUID público: `adaptive-panel@mykesarria`. Licença: GPL-3.0-or-later.

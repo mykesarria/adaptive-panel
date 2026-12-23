@@ -4,6 +4,7 @@ import ast
 import copy
 import json
 import re
+import resource
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,16 +21,35 @@ except ImportError:
             contents = self.filepath.read_bytes()
             return True, contents, str(hash(contents))
 
-        def replace_contents(self, contents, etag, backup, flags, cancellable):
-            assert isinstance(contents, bytes) and not backup
+        def replace(self, etag, backup, flags, cancellable):
+            assert not backup
             if etag is not None and etag != self.load_contents(None)[2]:
                 raise OSError('File revision changed')
-            temporary = self.filepath.with_suffix('.tmp')
-            temporary.write_bytes(contents)
-            temporary.replace(self.filepath)
-            return True, None
+            return Stream(self.filepath)
 
-    Gio = SimpleNamespace(File=SimpleNamespace(new_for_path=File), FileCreateFlags=SimpleNamespace(NONE=0))
+    class Stream:
+        def __init__(self, filepath):
+            self.filepath, self.temporary = filepath, filepath.with_suffix('.tmp')
+
+        def write_all(self, contents, cancellable):
+            assert isinstance(contents, bytes)
+            self.temporary.write_bytes(contents)
+            return True, len(contents)
+
+        def close(self, cancellable):
+            if cancellable and cancellable.cancelled:
+                self.temporary.unlink()
+                raise OSError('Operation was cancelled')
+            self.temporary.replace(self.filepath)
+            return True
+
+    class Cancellable:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    Gio = SimpleNamespace(File=SimpleNamespace(new_for_path=File), FileCreateFlags=SimpleNamespace(NONE=0), Cancellable=Cancellable)
 
 root = Path(__file__).resolve().parent.parent
 tree = ast.parse((root / 'resources/settingsPage.py').read_text())
@@ -148,7 +168,7 @@ with tempfile.TemporaryDirectory() as folder:
     class RefusedWrite:
         def load_contents(self, cancellable):
             return file_obj.load_contents(cancellable)
-        def replace_contents(self, *args):
+        def replace(self, *args):
             raise OSError('Simulated disk full')
 
     settings.file_obj = RefusedWrite()
@@ -256,9 +276,9 @@ with tempfile.TemporaryDirectory() as folder:
     class ConcurrentWrite:
         def load_contents(self, cancellable):
             return file_obj.load_contents(cancellable)
-        def replace_contents(self, contents, etag, *args):
+        def replace(self, etag, *args):
             filepath.write_text(json.dumps(external))
-            return file_obj.replace_contents(contents, etag, *args)
+            return file_obj.replace(etag, *args)
 
     settings.file_obj = ConcurrentWrite()
     try:
@@ -284,12 +304,12 @@ with tempfile.TemporaryDirectory() as folder:
     namespace['_protect_settings_writes'](settings)
     external = copy.deepcopy(original)
     external['other-global']['value'] = True
+    file_obj = settings.file_obj
     class SameRevision:
         def load_contents(self, cancellable):
             return True, filepath.read_bytes(), 'same-etag'
-        def replace_contents(self, contents, *args):
-            filepath.write_bytes(contents)
-            return True, 'same-etag'
+        def replace(self, etag, *args):
+            return file_obj.replace(None, *args)
     settings.file_obj = SameRevision()
     pause = settings.pause_monitor
     def concurrent_pause():
@@ -330,7 +350,7 @@ with tempfile.TemporaryDirectory() as folder:
         def load_contents(self, cancellable):
             filepath.write_text(json.dumps(external))
             return file_obj.load_contents(cancellable)
-        def replace_contents(self, *args):
+        def replace(self, *args):
             raise AssertionError('A changed profile base must stop before replacement')
 
     settings.file_obj = ProfileChangedBeforeCommit()
@@ -428,8 +448,8 @@ for failed_call in ('load', 'replace'):
         class FalseIO:
             def load_contents(self, cancellable):
                 return (False, b'', None) if failed_call == 'load' else file_obj.load_contents(cancellable)
-            def replace_contents(self, *args):
-                return False, None
+            def replace(self, *args):
+                return SimpleNamespace(write_all=lambda *_args: (False, 0), close=lambda cancellable: True)
         settings.file_obj = FalseIO()
         try:
             settings.set_value('label', 'requested')
@@ -460,7 +480,7 @@ for broken in ('{broken', '{"version":99,"profiles":{}}'):
         class DamagedAtCommit:
             def load_contents(self, cancellable):
                 return file_obj.load_contents(cancellable)
-            def replace_contents(self, *args):
+            def replace(self, *args):
                 filepath.write_text(json.dumps(damaged))
                 raise OSError('original simulated commit failure')
         settings.file_obj = DamagedAtCommit()
@@ -511,7 +531,7 @@ with tempfile.TemporaryDirectory() as folder:
         raise OSError('simulated write failure')
     file_obj = settings.file_obj
     settings.file_obj = SimpleNamespace(load_contents=file_obj.load_contents,
-                                        replace_contents=lambda *args: fail_save())
+                                        replace=lambda *args: fail_save())
     try:
         bridge.select('1')
     except OSError:
@@ -520,3 +540,29 @@ with tempfile.TemporaryDirectory() as folder:
         raise AssertionError('an unrecoverable profile selection must be reported')
     assert bridge.selected_id() == '2' and settings.settings == settings.get_settings() == result
 print('OK profile selection: one full-file write, canonical profiles and journal preserved, selection rollback on failure')
+
+with tempfile.TemporaryDirectory() as folder:
+    filepath = Path(folder) / 'disk-full.json'
+    original = {'panel-profiles-json': {'value': '{"profiles":{}}'}, 'native-panel-heights-json': {'value': '{}'},
+                'label': {'value': 'original'}, 'padding': {'value': 'x' * 9000}}
+    filepath.write_text(json.dumps(original))
+    raw = filepath.read_bytes()
+    settings = Settings(filepath)
+    namespace['_protect_settings_writes'](settings)
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (4096, limits[1]))  # the write stops halfway, as on a full disk
+    try:
+        settings.set_value('label', 'requested')
+    except Exception:
+        failed = True
+    else:
+        failed = False
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert failed, 'a write that stops halfway must be reported'
+    assert filepath.read_bytes() == raw, 'a write that stops halfway must keep the previous settings file'
+    assert settings.settings == original and not settings.paused
+    assert [entry.name for entry in Path(folder).iterdir()] == [filepath.name], 'no partial copy stays behind'
+    settings.set_value('label', 'requested')
+    assert settings.get_settings()['label']['value'] == 'requested'
+print('OK full disk: a write that stops halfway keeps the previous settings file, leaves no partial copy and can be retried')

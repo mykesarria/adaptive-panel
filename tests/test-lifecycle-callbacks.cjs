@@ -42,7 +42,7 @@ function environment() {
         onSync(){syncs++;},onError:message=>errors.push(message),metrics:{updateRequests:0,coalescedUpdates:0}});
     const coordinator = new (load('nativeInteractionCoordinator').NativeInteractionCoordinator)({ownership,updateScheduler:scheduler,
         metrics:{ownershipDeferrals:0,ownershipReconciliations:0},isEnabled:()=>enabled,readPanelEditMode:()=>false,
-        syncAll(){syncs++;},invalidateWindowSnapshot(){},watchExistingWindows(){},prepareTopologyChange(){},
+        syncAll(){syncs++;},syncPending(){syncs++;},invalidateWindowSnapshot(){},watchExistingWindows(){},prepareTopologyChange(){},
         performRebuild(reason){rebuilt.push(reason);},writeDiagnostics(){},onError:message=>errors.push(message)});
     return {load,main,S,scheduler,coordinator,ownership,callbacks,active,errors,
         setEnabled(value){enabled=value;},setBusy(value){busy=value;},get syncs(){return syncs;},get rebuilt(){return rebuilt;},
@@ -65,6 +65,14 @@ test('lifecycle callbacks: an old idle cannot consume or untrack a newer update 
     assert.equal(e.scheduler.pendingIdleUpdate,true);assert.equal(e.scheduler.pendingPanelDirtyCount,1);
     assert.equal(e.active.has(next),true);assert.equal(e.fire(next),false);
     assert.equal(e.syncs,1);assert.equal(e.scheduler.pendingIdleUpdate,false);assert.equal(e.scheduler.pendingPanelDirtyCount,0);
+});
+
+test('lifecycle callbacks: pending work is handed over once',()=>{
+    const e=environment();e.scheduler.markGlobal(e.S.DIRTY_STRUT);e.scheduler.markPanel('2',e.S.DIRTY_STYLE);
+    const pending=e.scheduler.takePending();
+    assert.equal(pending.globalMask,e.S.DIRTY_STRUT);assert.equal(pending.panelMasks.size,1);assert.equal(pending.panelMasks.get('2'),e.S.DIRTY_STYLE);
+    const empty=e.scheduler.takePending();assert.equal(empty.globalMask,0);assert.equal(empty.panelMasks.size,0);
+    assert.equal(pending.panelMasks.size,1,'the caller keeps its own copy');
 });
 
 test('lifecycle callbacks: a replaced profile timer cannot repeat or clear the active timer',()=>{
@@ -150,7 +158,7 @@ test('lifecycle callbacks: Overview hiding restores the style with the geometry,
     const e=environment(),seen=[];
     const c=new (e.load('nativeInteractionCoordinator').NativeInteractionCoordinator)({ownership:e.ownership,updateScheduler:e.scheduler,
         metrics:{ownershipDeferrals:0,ownershipReconciliations:0},isEnabled:()=>true,readPanelEditMode:()=>false,
-        syncAll(){seen.push({suppressed:c.styleTransitionSuppressed,deferred:c.overviewStyleDeferred,shell:c.shellViewSync});},
+        syncAll(){seen.push({suppressed:c.styleTransitionSuppressed,deferred:c.overviewStyleDeferred,shell:c.shellViewSync});},syncPending(){this.syncAll();},
         invalidateWindowSnapshot(){},watchExistingWindows(){},prepareTopologyChange(){},performRebuild(){},writeDiagnostics(){},
         onError:message=>e.errors.push(message)});
     c.beginShellTransition('overview',true);assert.equal(c.overviewStyleDeferred,true);
@@ -166,7 +174,7 @@ function overviewExitCoordinator(e,seen,applies){
     const metrics={ownershipDeferrals:0,ownershipReconciliations:0,syncPasses:0};
     const c=new (e.load('nativeInteractionCoordinator').NativeInteractionCoordinator)({ownership:e.ownership,updateScheduler:e.scheduler,
         metrics,isEnabled:()=>true,readPanelEditMode:()=>false,
-        syncAll(){seen.push({suppressed:c.styleTransitionSuppressed,shell:c.shellViewSync,reasons:e.ownership.nativeReasons.slice()});if(applies())metrics.syncPasses++;},
+        syncAll(){seen.push({suppressed:c.styleTransitionSuppressed,shell:c.shellViewSync,reasons:e.ownership.nativeReasons.slice()});if(applies())metrics.syncPasses++;},syncPending(){this.syncAll();},
         invalidateWindowSnapshot(){},watchExistingWindows(){},prepareTopologyChange(){},performRebuild(){},writeDiagnostics(){},
         onError:message=>e.errors.push(message)});
     return c;

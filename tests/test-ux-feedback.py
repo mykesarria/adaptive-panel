@@ -312,7 +312,7 @@ def check_pending_edits():
 
 def check_pending_operations():
     protect = namespace['_protect_local_settings']
-    for action in ('export', 'partial import', 'invalid import', 'menu reset', 'panel reset', 'all panels reset'):
+    for action in ('export', 'partial import', 'invalid import', 'nested import', 'menu reset', 'panel reset', 'all panels reset'):
         settings, bridge = environment()
         settings._adaptive_panel_bridge = bridge
         settings.listen('panel-profiles-json', bridge._on_profiles_changed)
@@ -338,11 +338,13 @@ def check_pending_operations():
                 assert json.loads(exported['panel-profiles-json']['value'])['profiles']['1']['values']['normalOpacity'] == 42
                 assert local_key not in exported
             elif action.endswith('import'):
-                path.write_text(json.dumps({profile_key: {'value': 50 if action == 'partial import' else 'invalid'}}))
+                # Python gives up on absurd nesting with a RecursionError, which is not a ValueError.
+                path.write_text('[' * 200000 if action == 'nested import' else
+                                json.dumps({profile_key: {'value': 50 if action == 'partial import' else 'invalid'}}))
                 before = settings.get_settings()
                 timers = set(sources)
                 settings.load_from_file(path)
-                if action == 'invalid import':
+                if action in ('invalid import', 'nested import'):
                     assert len(errors) == 1 and settings.disk == before and set(sources) == timers
                 else:
                     assert not errors and not sources, 'A valid import must retire the old timers and the refresh timers'

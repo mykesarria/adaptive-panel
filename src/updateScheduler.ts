@@ -76,6 +76,12 @@ class UpdateScheduler implements AP.UpdateSchedulerInstance {
         this._pendingPanelDirtyMasks.clear();
     }
 
+    takePending(): AP.PendingUpdates {
+        const pending = { globalMask: this._pendingGlobalDirtyMask, panelMasks: new Map(this._pendingPanelDirtyMasks) };
+        this.clearPending();
+        return pending;
+    }
+
     cancel(): void {
         if (!this._idleSourceId)
             return;
@@ -97,9 +103,7 @@ class UpdateScheduler implements AP.UpdateSchedulerInstance {
             if (this._idleSourceId !== id) return false;
             this._idleSourceId = 0;
             if (this._options.isEnabled()) {
-                const globalMask = this._pendingGlobalDirtyMask;
-                const panelMasks = new Map(this._pendingPanelDirtyMasks);
-                this.clearPending();
+                const { globalMask, panelMasks } = this.takePending();
                 try {
                     this._options.onSync(globalMask, panelMasks);
                 } catch (e) {

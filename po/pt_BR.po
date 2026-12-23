@@ -70,8 +70,8 @@ msgstr "Observações"
 msgid "Windows"
 msgstr "Janelas"
 
-msgid "Window corners (experimental)"
-msgstr "Cantos das janelas (experimental)"
+msgid "Window corners"
+msgstr "Cantos das janelas"
 
 msgid "Maximized or fullscreen windows"
 msgstr "Janelas maximizadas ou em tela cheia"
@@ -205,11 +205,11 @@ msgstr "Encostar na borda"
 msgid "With a maximized or fullscreen window, removes only the edge offset. Length, margins, corners and shadow are preserved."
 msgstr "Com janela maximizada ou em tela cheia, remove apenas o afastamento da borda. Comprimento, margens, cantos e sombra são mantidos."
 
-msgid "Experimental compositor effect on X11 and Wayland. Wayland apps may already draw their own rounded corners; increasing the radius can clip further, while reducing it cannot restore transparent pixels the app did not draw. Does not change the GTK theme or click area."
-msgstr "Efeito experimental do compositor no X11 e Wayland. Aplicativos Wayland podem já desenhar seus próprios cantos arredondados; aumentar o raio pode recortar ainda mais, enquanto reduzi-lo não pode restaurar pixels transparentes que o aplicativo não desenhou. Não altera o tema GTK nem a área de clique."
+msgid "Compositor effect on X11 and Wayland. A rounded window that keeps changing, such as a video, can double the work of the graphics card; a still window, or one hidden behind a maximized or fullscreen one, costs almost nothing. Wayland apps may already draw their own rounded corners; increasing the radius can clip further, while reducing it cannot restore transparent pixels the app did not draw. Does not change the GTK theme or click area."
+msgstr "Efeito do compositor no X11 e Wayland. Uma janela arredondada que muda o tempo todo, como um vídeo, pode dobrar o trabalho da placa de vídeo; uma janela parada, ou escondida atrás de uma maximizada ou em tela cheia, quase não custa nada. Aplicativos Wayland podem já desenhar seus próprios cantos arredondados; aumentar o raio pode recortar ainda mais, enquanto reduzi-lo não pode restaurar pixels transparentes que o aplicativo não desenhou. Não altera o tema GTK nem a área de clique."
 
-msgid "Round windows (experimental)"
-msgstr "Arredondar janelas (experimental)"
+msgid "Round windows"
+msgstr "Arredondar janelas"
 
 msgid "Skip maximized windows"
 msgstr "Ignorar janelas maximizadas"

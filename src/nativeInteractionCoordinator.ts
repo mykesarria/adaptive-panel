@@ -13,6 +13,11 @@ const PANEL_TOPOLOGY_SETTLE_DELAY_MS = 250;
 const PANEL_TOPOLOGY_REBUILD_DELAY_MS = 50;
 const WORKSPACE_COMPLETION_LATCH_MS = 16;
 const WORKSPACE_ANIMATION_SIGNALS = "workspace-animation";
+// All that opening or closing a shell view can change by itself. Decorations
+// follow a different panel mode or the work requested meanwhile: redoing them
+// on every pass blocked an i3-7100U for 23-33 ms, four times per Overview.
+const SHELL_VIEW_MASK = SchedulerModule.DIRTY_GEOMETRY | SchedulerModule.DIRTY_WINDOWS |
+    SchedulerModule.DIRTY_STRUT | SchedulerModule.DIRTY_DIAGNOSTICS;
 
 type WorkspaceActor = Gjs.WindowActor & { origX?: number; origY?: number };
 
@@ -184,15 +189,15 @@ class NativeInteractionCoordinator implements AP.NativeInteractionCoordinatorIns
         }
     }
 
-    syncShellView(globalMask?: number): void {
+    syncShellView(pendingOnly = false): void {
         if (!this._options.isEnabled())
             return;
         this._shellViewSync = true;
         try {
-            if (globalMask === undefined)
-                this._options.syncAll(false);
+            if (pendingOnly)
+                this._options.syncPending(SHELL_VIEW_MASK);
             else
-                this._options.syncAll(false, globalMask);
+                this._options.syncAll(false);
         }
         catch (e) { this._options.onError(`shell view sync failed: ${String(e)}`); }
         finally { this._shellViewSync = false; }
@@ -260,8 +265,15 @@ class NativeInteractionCoordinator implements AP.NativeInteractionCoordinatorIns
             this.scheduleRebuild(`ownership-release:${context}:${reason}`, 50);
             return;
         }
-        try { this._options.syncAll(false); }
-        catch (e) { this._options.onError(`ownership reconciliation failed (${context}): ${String(e)}`); }
+        try {
+            if (context === "shell")
+                this._options.syncPending(SHELL_VIEW_MASK);
+            else if (context === "workspace")
+                // The other workspace has its own windows, so its own window buttons.
+                this._options.syncPending(SHELL_VIEW_MASK | SchedulerModule.DIRTY_CONTENT_ALLOCATION);
+            else
+                this._options.syncAll(false);
+        } catch (e) { this._options.onError(`ownership reconciliation failed (${context}): ${String(e)}`); }
     }
 
     beginWorkspaceSwitch(windowActors: Gjs.WindowActor[] = []): void {
@@ -427,7 +439,7 @@ class NativeInteractionCoordinator implements AP.NativeInteractionCoordinatorIns
             // style pass restores the configured duration without a repaint.
             this._styleTransitionSuppressed = true;
             const passes = this._options.metrics.syncPasses;
-            try { this.syncShellView(); }
+            try { this.syncShellView(true); }
             finally { this._styleTransitionSuppressed = false; }
             // A deferred pass (pointer busy, another native owner) applied
             // nothing; `hidden` must then restore the desktop itself.
@@ -447,7 +459,9 @@ class NativeInteractionCoordinator implements AP.NativeInteractionCoordinatorIns
             this._overviewStyleDeferred = false;
             if (!this._options.isEnabled())
                 return false;
-            this.syncShellView(SchedulerModule.DIRTY_STYLE);
+            const { pendingGlobalDirtyMask, pendingPanelDirtyCount } = this._options.updateScheduler;
+            if (pendingGlobalDirtyMask || pendingPanelDirtyCount)
+                this.syncShellView(true);
             return false;
         });
         this._overviewStyleSettleId = id;

@@ -100,7 +100,9 @@ Concluído na 3.2.0:
 
 Pendência de validação externa: confirmar o mesmo comportamento em uma distribuição Cinnamon não-Mint.
 
-### 5. Validação X11 / Wayland — SUPORTE EXPERIMENTAL VALIDADO EM CINNAMON 6.6.9
+### 5. Validação X11 / Wayland — ESTÁVEL NO CINNAMON 6.8, EXPERIMENTAL NO 6.6
+
+**Atualização de 22 de dezembro de 2026:** o Linux Mint 27 declara o Wayland [totalmente suportado](https://www.linuxmint.com/rel_adrien_whatsnew.php) e a sessão perdeu o rótulo "(Experimental)". Pela decisão abaixo, o Adaptive Panel passa a tratar o Wayland como estável no Cinnamon 6.8. No 6.6 ele segue experimental. Os testes estão em `docs/audits/AUDITORIA-CANTOS-E-WAYLAND-3.6.1.md`; das pendências listadas abaixo, faltam suspender e retomar, e a matriz de distribuições.
 
 **Decisão de projeto:** o Adaptive Panel suporta Wayland em caráter experimental enquanto o próprio Cinnamon/Muffin mantiver a plataforma nesse estágio. O projeto não declarará Wayland estável antes do upstream.
 
@@ -129,7 +131,9 @@ Referências de direção upstream acompanhadas:
 - https://diolinux.com.br/noticias/linux-mint-compativel-com-wayland.html
 - https://www.heise.de/en/news/Linux-Mint-23-brings-full-support-for-Wayland-11359715.html
 
-### 6. Window Rounder experimental — VALIDADO EXPERIMENTALMENTE EM X11 E WAYLAND
+### 6. Cantos das janelas — ESTÁVEL DESDE A 3.6.1
+
+**Atualização de 22 de dezembro de 2026:** promovido a estável, ainda desligado por padrão. Os pontos abaixo registram a decisão anterior.
 
 - Permanecer desligado por padrão.
 - Continuar isolado do core.

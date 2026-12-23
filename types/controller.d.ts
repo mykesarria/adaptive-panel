@@ -41,6 +41,7 @@ declare namespace AP {
         _getCurrentPanelById(panelId: string | number): Gjs.Panel | null;
         _refreshNativeThemeState(): void;
         _syncAllPanels(force: boolean, globalMask?: number, panelMasks?: Map<string, number> | null): void;
+        _syncPendingPanels(mask: number): void;
         _restorePanel(panel: Gjs.Panel | null, state: AP.PanelState | null | undefined): void;
         _restoreAllPanels(): void;
         _writeDiagnostics(): void;

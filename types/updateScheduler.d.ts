@@ -8,6 +8,10 @@ declare namespace AP {
         onError(message: string): void;
         metrics: AP.PerformanceMetrics;
     }
+    interface PendingUpdates {
+        globalMask: number;
+        panelMasks: Map<string, number>;
+    }
     interface UpdateSchedulerInstance {
         readonly pendingGlobalDirtyMask: number;
         readonly pendingPanelDirtyCount: number;
@@ -17,6 +21,7 @@ declare namespace AP {
         queue(mask?: number, panelId?: string | number): void;
         queuePanels(mask: number, panelIds: Array<string | number>, fallbackGlobalMask?: number): void;
         clearPending(): void;
+        takePending(): PendingUpdates;
         cancel(): void;
     }
     interface UpdateSchedulerModule {

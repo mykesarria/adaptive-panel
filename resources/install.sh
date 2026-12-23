@@ -111,7 +111,8 @@ for lang in "${I18N_LANGS[@]}"; do
 done
 
 if command -v python3 >/dev/null 2>&1; then
-    python3 - "${SOURCE_DIR}" "${VERSION}" "${UUID}" <<'PY'
+    # -I: never import modules from the folder the installer is run from.
+    python3 -I - "${SOURCE_DIR}" "${VERSION}" "${UUID}" <<'PY'
 import json, sys
 from pathlib import Path
 p=Path(sys.argv[1])
@@ -221,7 +222,7 @@ LOCALES_TOUCHED=0
 # version-check override. Failure here never invalidates the installed files.
 if command -v gsettings >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
     if CURRENT_ENABLED="$(gsettings get org.cinnamon enabled-extensions 2>/dev/null)"; then
-        if NEW_ENABLED="$(python3 - "${CURRENT_ENABLED}" "${LEGACY_UUID}" "${UUID}" <<'PY'
+        if NEW_ENABLED="$(python3 -I - "${CURRENT_ENABLED}" "${LEGACY_UUID}" "${UUID}" <<'PY'
 import ast, sys
 raw, old, new = sys.argv[1:]
 try:

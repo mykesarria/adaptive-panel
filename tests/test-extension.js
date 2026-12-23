@@ -148,6 +148,8 @@ class Window extends SignalObject {
     get_wm_class() { return this.wmclass; }
     get_wm_class_instance() { return this.wmclass; }
 }
+// New window effects are added two per frame: run the passes of the next frames.
+function finishRounding(e,rounder=e.ext._rounder) {while(rounder._idle) {const next=e.sources.get(rounder._idle);e.sources.delete(rounder._idle);next.fn();}}
 function environment({ modernAllocation = false } = {}) {
     let id=0;
     const sources = new Map();
@@ -257,7 +259,7 @@ function environment({ modernAllocation = false } = {}) {
         vfunc_paint(ctx){
             const saved=ctx.matrix;
             ctx.matrix=[...saved];
-            const s=this.resourceScale||1, x=-11, y=-11;
+            const s=this.resourceScale||1, x=this.offsetX??-11, y=-11;
             // Parent renders texture quad with the corrected FBO origin/scale.
             ctx.matrix[12]+=(saved[0]*x+saved[4]*y)/s;
             ctx.matrix[13]+=(saved[1]*x+saved[5]*y)/s;
@@ -314,8 +316,9 @@ function environment({ modernAllocation = false } = {}) {
 function identity(x=0,y=0,scale=1){return [scale,0,0,0,0,scale,0,0,0,0,1,0,x,y,0,1];}
 function paint(effect, context){
     const ctx=context||{matrix:identity(effect.actor.x,effect.actor.y)};
-    ctx.get_framebuffer=()=>({get_modelview_matrix:()=>({get_array:()=>ctx.matrix})});
-    effect.vfunc_paint(ctx,0);
+    // Cogl hands out an independent copy (checked on Cinnamon 6.6.9 and 6.8.7).
+    ctx.get_framebuffer=()=>({get_modelview_matrix:()=>{const copy=[...ctx.matrix];return {get_array:()=>copy};}});
+    effect.vfunc_paint(ctx,1); // Clutter.EffectPaintFlags.ACTOR_DIRTY
     return ctx;
 }
 function cornerTestEnvironment(){
@@ -475,6 +478,7 @@ test('rounding failures notify after deferred cleanup and leave no effects or qu
         const e=environment(),wins=[new Window(),new Window(),new Window()];
         const actors=wins.map(win=>new Actor({meta_window:win}));e.setActors(actors);e.workspace.windows=wins;
         e.ext.enable();e.ext.windowCornersEnabled=true;e.ext._syncWindowRounder();e.flush();const rounder=e.ext._rounder;
+        finishRounding(e);
         assert.equal(rounder.getDiagnostics().attachedEffects,3);
         const notify=rounder._onChanged;let notifications=0;
         rounder._onChanged=()=>{notifications++;assert.equal(rounder._records.size,0,'failure notification follows cleanup');notify();};
@@ -842,12 +846,27 @@ test('preserve native auto-hide and overlap override',()=>{const e=environment()
 test('repeated geometry changes and disable leave no helpers',()=>{const e=environment();floating(e);for(let i=0;i<30;i++){setPanelPrefs(e,{edgeMargin:i},'1',false);e.ext._syncAllPanels(false);assert.equal(helper(e).length,1);}e.ext.disable();assert.equal(helper(e).length,0);assert.equal(e.actor.style,'');assert.equal(e.actor.y,1040);assert.equal(e.sources.size,0);});
 test('coalescing and disabled sources are safe',()=>{const e=environment();e.ext.enable();for(let i=0;i<50;i++)e.ext._queueUpdate();assert.equal([...e.sources.values()].filter(s=>s.idle).length,1);e.flush();assert.equal(e.errors.length,0);e.ext.disable();assert.equal(e.sources.size,0);e.ext.enable();assert.ok(e.ext.settings);e.ext.disable();});
 test('window effects opt-in, allocated once, not recreated on movement',()=>{const e=environment();const win=new Window();const a=new Actor({width:800,height:600,meta_window:win});e.setActors([a]);const R=e.load('windowRounder').WindowRounder;const r=new R(()=>{});r.configure({radius:12,skipMaximized:true,skipTiled:true,exclude:''});e.flush();assert.equal(a.effects.size,1);const effect=[...a.effects.values()][0];for(let i=0;i<10;i++){win.frame.x++;win.buffer.x++;win.emit('position-changed');e.flush();assert.equal([...a.effects.values()][0],effect);}paint(effect);assert.equal(effect.uniforms.ap_clip_enabled[0],1);assert.equal(effect.uniforms.ap_frame_rect[2],800);assert.equal(effect.uniforms.ap_radius[0],12);r.destroy();assert.equal(a.effects.size,0);assert.equal(win._signals.size,0);assert.equal(e.sources.size,0);});
-test('window rounder compositor backend runs on Wayland and updates radius in place',()=>{const e=environment();e.setSessionType('wayland');const win=new Window();const a=new Actor({width:800,height:600,meta_window:win});e.setActors([a]);const R=e.load('windowRounder').WindowRounder;const r=new R(()=>{});r.configure({radius:12,skipMaximized:true,skipTiled:true,exclude:''});e.flush();assert.equal(a.effects.size,1);const effect=[...a.effects.values()][0];paint(effect);assert.equal(effect.uniforms.ap_radius[0],12);r.configure({radius:28,skipMaximized:true,skipTiled:true,exclude:''});e.flush();assert.equal([...a.effects.values()][0],effect,'Wayland radius changes must reuse the compositor effect');paint(effect);assert.equal(effect.uniforms.ap_radius[0],28);assert.match(r.getDiagnostics().backend,/wayland/i);assert.equal(r.getDiagnostics().status,'experimental');assert.equal(e.errors.length,0);r.destroy();assert.equal(a.effects.size,0);});
+test('window rounder compositor backend runs on Wayland and updates radius in place',()=>{const e=environment();e.setSessionType('wayland');const win=new Window();const a=new Actor({width:800,height:600,meta_window:win});e.setActors([a]);const R=e.load('windowRounder').WindowRounder;const r=new R(()=>{});r.configure({radius:12,skipMaximized:true,skipTiled:true,exclude:''});e.flush();assert.equal(a.effects.size,1);const effect=[...a.effects.values()][0];paint(effect);assert.equal(effect.uniforms.ap_radius[0],12);r.configure({radius:28,skipMaximized:true,skipTiled:true,exclude:''});e.flush();assert.equal([...a.effects.values()][0],effect,'Wayland radius changes must reuse the compositor effect');paint(effect);assert.equal(effect.uniforms.ap_radius[0],28);assert.match(r.getDiagnostics().backend,/wayland/i);assert.equal(r.getDiagnostics().status,'active');assert.equal(e.errors.length,0);r.destroy();assert.equal(a.effects.size,0);});
 test('window rounder falls back to compositor detection when XDG_SESSION_TYPE is absent',()=>{const e=environment();e.setSessionType('');const R=e.load('windowRounder').WindowRounder;const r=new R(()=>{});assert.match(r.getDiagnostics().backend,/x11/i);r.destroy();});
 test('window filtering: max/tile/fullscreen/popups/exclusions',()=>{const e=environment();const win=new Window();const a=new Actor({width:800,height:600,meta_window:win});e.setActors([a]);const R=e.load('windowRounder').WindowRounder;const r=new R(()=>{});const opts={radius:12,skipMaximized:true,skipTiled:true,exclude:''};r.configure(opts);e.flush();assert.equal(a.effects.size,1);for(const field of ['fullscreen','maximized_horizontally','maximized_vertically','minimized']){win[field]=true;r.configure(opts);e.flush();assert.equal(a.effects.size,0,field);win[field]=false;}win.tile_type=1;r.configure(opts);e.flush();assert.equal(a.effects.size,0);win.tile_type=0;win.type=4;r.configure(opts);e.flush();assert.equal(a.effects.size,0);win.type=0;r.configure({...opts,exclude:'nemo'});e.flush();assert.equal(a.effects.size,0);r.destroy();});
+test('tiled and maximized exceptions are independent although Cinnamon reports a tiled window as half maximized',()=>{
+    const {r,e,win,actor}=cornerTestEnvironment();
+    const attached=(skipMaximized,skipTiled)=>{r.configure({radius:12,skipMaximized,skipTiled,exclude:''});e.flush();return actor.effects.size===1;};
+    // Muffin: every tiled window has tile_mode set and is vertically maximized.
+    win.tile_mode=1;win.maximized_vertically=true;win.maximized_horizontally=false;
+    assert.equal(attached(true,true),false);assert.equal(attached(true,false),true,'rounding tiled windows was requested');
+    assert.equal(attached(false,true),false);assert.equal(attached(false,false),true);
+    // Fully maximized keeps following its own switch, even with a remembered tile mode.
+    win.maximized_horizontally=true;assert.equal(attached(true,false),false);assert.equal(attached(false,true),true);
+    // Vertically maximized without tiling still counts as maximized.
+    win.tile_mode=0;win.maximized_horizontally=false;assert.equal(attached(true,false),false);assert.equal(attached(false,true),true);r.destroy();
+});
 test('destroyed window actor is never accessed by teardown',()=>{const e=environment();const win=new Window();const a=new Actor({meta_window:win,width:800,height:600});e.setActors([a]);const R=e.load('windowRounder').WindowRounder;const r=new R(()=>{});r.configure({radius:12,skipMaximized:true,skipTiled:true,exclude:''});e.flush();a.destroy();e.setActors([]);e.flush();r.destroy();assert.equal(win._signals.size,0);assert.equal(e.sources.size,0);});
 test('unmanaging disconnects listeners and removes only our effect',()=>{const e=environment();const win=new Window();const a=new Actor({meta_window:win,width:800,height:600});const foreign={};a.effects.set('other-effect',foreign);e.setActors([a]);const R=e.load('windowRounder').WindowRounder;const r=new R(()=>{});r.configure({radius:12,skipMaximized:true,skipTiled:true,exclude:''});e.flush();assert.equal(a.effects.size,2);win.emit('unmanaging');e.flush();assert.equal(a.effects.size,1);assert.equal(a.effects.get('other-effect'),foreign);r.destroy();});
 test('window module failure is isolated from panel',()=>{const e=environment();e.ext.enable();e.ext.windowCornersEnabled=true;e.ext._syncWindowRounder();e.flush();assert.ok(e.ext._rounder);e.ext._rounder._fail('test GPU failure');e.flush();assert.equal(e.ext._enabled,true);assert.equal(e.ext._rounder.getDiagnostics().status,'unavailable');e.ext.windowCornersEnabled=false;e.ext._syncWindowRounder();assert.equal(e.ext._rounder,null);e.ext.disable();assert.equal(e.sources.size,0);});
+test('no setting is labelled experimental and window corners stay off by default',()=>{
+    assert.doesNotMatch(JSON.stringify(schema),/experimental/i);assert.equal(schema['window-corners-enabled'].default,false);
+});
 test('new switches stay false and all layout keys exist',()=>{for(const key of ['window-corners-enabled','adaptive-attach-enabled'])assert.equal(schema[key].default,false);for(const value of Object.values(schema.layout)){if(value&&Array.isArray(value.keys))for(const key of value.keys)assert.ok(schema[key],key);}});
 test('panel reconstruction and removal do not dereference stale actors',()=>{const e=environment();floating(e);const old=e.actor;old.destroy();e.layout.removeChrome(old);e.panel.actor=new Actor();e.chrome._trackedActors.push({actor:e.panel.actor,affectsStruts:true});e.ext._syncAllPanels(false);assert.equal(helper(e).length,1);assert.equal(e.errors.length,0);e.setPanels([]);e.ext._syncAllPanels(false);assert.equal(helper(e).length,0);assert.equal(e.ext._panelStates.size,0);e.ext.disable();});
 
@@ -869,7 +888,46 @@ test('resource scale and FBO padding are reflected in local mask',()=>{
     const {r,effect}=cornerTestEnvironment();effect.resourceScale=2;
     paint(effect,{matrix:identity(2100,500,1.5)});
     assert.deepEqual(Array.from(effect.uniforms.ap_paint_rect),[-11,-11,822,622]);
-    assert.deepEqual(Array.from(effect.getPaintDiagnostics().textureSize),[1644,1244]);r.destroy();
+    assert.deepEqual(Array.from(effect.getPaintDiagnostics().textureSize),[1644,1244]);
+    assert.deepEqual(Array.from(effect.uniforms.ap_texel),[0.5],'antialiasing must follow the physical pixel');
+    effect.resourceScale=1;paint(effect);assert.deepEqual(Array.from(effect.uniforms.ap_texel),[1]);r.destroy();
+});
+test('a repaint with unchanged geometry reuses the paint area instead of reading both matrices again',()=>{
+    const {win,actor,r,effect}=cornerTestEnvironment();
+    let reads=0;const counted=source=>{const m={};['xx','yx','zx','wx','xy','yy','zy','wy','xz','yz','zz','wz','xw','yw','zw','ww'].forEach((k,i)=>Object.defineProperty(m,k,{get(){reads++;return source[i];}}));return m;};
+    const ctx=(x=100,y=200)=>({matrix:identity(x,y),get_framebuffer(){return {get_modelview_matrix:()=>counted([...this.matrix])};}});
+    effect.vfunc_paint(ctx(),1);assert.ok(reads>0);assert.deepEqual(Array.from(effect.uniforms.ap_paint_rect),[-11,-11,822,622]);
+    reads=0;for(let n=0;n<5;n++)effect.vfunc_paint(ctx(),1);
+    assert.equal(reads,0,'nothing moved: no matrix has to be read');assert.equal(effect.getPaintDiagnostics().status,'mask-submitted');
+    // Moving by whole pixels keeps the local area; the window contents are the same texture.
+    actor.x=300;win.frame={...win.frame,x:win.frame.x+200};win.buffer={...win.buffer,x:win.buffer.x+200};win.emit('position-changed');effect.vfunc_paint(ctx(300),1);
+    assert.equal(reads,0,'moving by whole pixels keeps the local area');
+    // Another texture size (resize, focus shadow, monitor scale) needs a fresh area.
+    actor.width=900;effect.vfunc_paint(ctx(),1);assert.ok(reads>0);assert.deepEqual(Array.from(effect.uniforms.ap_paint_rect),[-11,-11,922,622]);
+    // On a fractional scale the native rounding depends on the position: read again after moving.
+    effect.resourceScale=1.5;effect.vfunc_paint(ctx(),1);reads=0;effect.vfunc_paint(ctx(),1);assert.equal(reads,0);
+    win.frame={...win.frame,width:win.frame.width-1};win.emit('position-changed');effect.vfunc_paint(ctx(301),1);assert.ok(reads>0,'fractional scale must follow the position');r.destroy();
+});
+test('a still window drawn from its ready texture costs no matrix request and recovers if the texture was rebuilt',()=>{
+    const {e,actor,r,effect}=cornerTestEnvironment();paint(effect);
+    let requests=0,repaints=0;effect.queue_repaint=()=>repaints++;
+    const ctx=()=>({matrix:identity(100,200),get_framebuffer(){requests++;return {get_modelview_matrix:()=>{const copy=[...this.matrix];return {get_array:()=>copy};}};}});
+    effect.vfunc_paint(ctx(),0);assert.equal(requests,0,'texture ready: nothing to measure');
+    assert.equal(effect.uniforms.ap_clip_enabled[0],1);assert.equal(effect.getPaintDiagnostics().status,'mask-submitted');
+    // The compositor may rebuild a texture it had dropped without calling it dirty: ask for a full paint, never disable the feature.
+    actor.width=900;effect.vfunc_paint(ctx(),0);e.flush();
+    assert.equal(repaints,1);assert.equal(effect.uniforms.ap_clip_enabled[0],0);assert.equal(r.getDiagnostics().error,null);
+    effect.vfunc_paint(ctx(),1);assert.deepEqual(Array.from(effect.uniforms.ap_paint_rect),[-11,-11,922,622]);assert.equal(effect.uniforms.ap_clip_enabled[0],1);
+    // Older signatures without flags always measure.
+    requests=0;effect.vfunc_paint(ctx());assert.ok(requests>0);r.destroy();
+});
+test('panel mask follows animated icons even when the texture keeps its size',()=>{
+    const e=environment(),actor=new Actor({x:400,y:1000,width:300,height:60}),mask=e.load('windowRounder').createPanelMask(()=>{});
+    mask.actor=actor;mask.updateFrame([0,0,300,60],18);
+    // Hover moves from the first icon to the last: the overflow leaves one end while it grows on the other.
+    for(const offset of [-16,-11,-6]){mask.offsetX=offset;paint(mask);assert.deepEqual(Array.from(mask.uniforms.ap_paint_rect),[offset,-11,322,82]);}
+    mask.offsetX=-9;mask.vfunc_paint(Object.assign({matrix:identity(400,1000)},{get_framebuffer(){return {get_modelview_matrix:()=>{const copy=[...this.matrix];return {get_array:()=>copy};}};}}),0);
+    assert.deepEqual(Array.from(mask.uniforms.ap_paint_rect),[-9,-11,322,82]);
 });
 test('animated actor scale suspends and then resumes the mask',()=>{
     const {actor,r,effect}=cornerTestEnvironment();actor.scale_x=0.9;paint(effect);
@@ -3158,6 +3216,40 @@ test('content dock follows a centre applet that shrinks, although its zone keeps
     }
 });
 
+test('a dock that grows for a new window ignores the scroll arrow shown until it fits',()=>{
+    // Cinnamon 6.8 window list: [start arrow] [buttons] [end arrow]; an arrow shows while the buttons do not fit.
+    for(const vertical of [false,true])for(const scale of [1,2])for(const padding of [0,4,16,24]){
+        const e=environment(),axis=vertical?'height':'width',arrow=16*scale;e.globalObj.ui_scale=scale;let content=300;
+        const part=(name,visible)=>new Actor({visible,styleClass:`grouped-window-list-scrollbox-${name}`});
+        const start=part('button grouped-window-list-scrollbox-button-start',false),end=part('button grouped-window-list-scrollbox-button-end',false);
+        for(const button of [start,end])button.get_preferred_width=button.get_preferred_height=()=>[arrow,arrow];
+        const list=new Actor(),applet=new Actor(),zone=new Actor(),empty=()=>{const actor=new Actor();actor.get_preferred_width=actor.get_preferred_height=()=>[0,0];return actor;};
+        for(const child of [start,part('scrollview',true),end])list.add_child(child);
+        applet._applet={_uuid:'grouped-window-list@cinnamon.org'};applet.add_child(list);zone.add_child(applet);
+        zone.get_preferred_width=zone.get_preferred_height=()=>{const all=content+(end.visible?arrow:0);return [0,all];};
+        if(vertical){e.panel.panelPosition=2;e.actor.set_size(40,1080);}
+        e.panel._leftBox=empty();e.panel._centerBox=zone;e.panel._rightBox=empty();e.panel._calcBoxSizes=length=>[0,length];
+        e.ext.enable();setPanelPrefs(e,{customWidthEnabled:true,widthMode:'content',contentPadding:padding},'1');e.flush();
+        // One native frame places the zones and then decides about the arrow.
+        const settle=()=>{
+            const lengths=[];
+            for(let frame=0;frame<6;frame++){
+                const [from,to]=e.panel._calcBoxSizes(e.actor[axis],40,vertical);
+                end.visible=content>to-from-(end.visible?arrow:0);e.flush();lengths.push(e.actor[axis]);
+            }
+            return [...new Set(lengths)];
+        };
+        const fits=()=>content+2*padding*scale,name=`${axis} x${scale} padding ${padding}`;
+        assert.deepEqual(settle(),[fits()],name);
+        content=360;const steps=settle();
+        assert.equal(steps.at(-1),fits(),name);assert.equal(end.visible,false,`${name}: no arrow stays in a dock with room`);
+        if(2*padding*scale>=arrow)assert.deepEqual(steps,[fits()],`${name}: one step`);
+        const passes=e.ext._metrics.syncPasses;settle();assert.equal(e.ext._metrics.syncPasses,passes,`${name}: settled`);
+        content=9000;assert.equal(settle().length,1,name);assert.ok(e.actor[axis]<=(vertical?1080:1920));assert.equal(end.visible,true,'a full dock keeps the arrow');
+        assert.equal(e.errors.length,0);e.ext.disable();assert.equal(e.sources.size,0);
+    }
+});
+
 test('dock packs asymmetric zones and restores native layout on mode change and disable',()=>{
     const e=environment(),start=new Actor(),center=new Actor(),end=new Actor();
     let first=68,last=14;
@@ -4823,7 +4915,7 @@ test('the background layer keeps external CSS, the native clip extent and recove
     let layer=panelLayer(e);
     assert.ok(e.actor.style.startsWith(external),'external CSS stays on the panel actor');
     assert.ok(layer.style.startsWith(external));
-    assert.ok(e.actor.style.includes('border: 2px solid transparent;'),'the panel keeps the border width for its content box');
+    assert.ok(e.actor.style.includes('border-left: 2px solid transparent;'),'the panel keeps the border width at its ends');
     assert.ok(layer.style.includes('border: 2px solid rgba(1, 2, 3, 0.500);'),'the layer paints the border');
     assert.ok(e.actor.style.includes('box-shadow: 0 3px 16px rgba(0, 0, 0, 0);'),'a clipping panel keeps the shadow extent, unpainted');
     e.panel._shouldClipPanel=()=>false;e.ext._syncAllPanels(true);
@@ -4841,12 +4933,298 @@ test('the background layer keeps external CSS, the native clip extent and recove
     assert.equal(e.actor.style,external);assert.equal(panelLayer(e),null);assert.equal(e.errors.length,0);
 });
 
+test('a border on a Cinnamon 6.6 panel is painted around the icons without pushing them off centre',()=>{
+    // The native window list asks for the whole panel thickness, so a border that
+    // narrowed the zones moved every icon down by its width and out of the panel.
+    for(const [position,ends] of [[0,['left','right']],[1,['left','right']],[2,['top','bottom']],[3,['top','bottom']]]){
+        const e=environment();e.panel.panelPosition=position;layeredPanel(e);e.ext.enable();
+        const reserved=()=>{
+            const width={top:0,bottom:0,left:0,right:0};
+            for(const [,side,value] of e.actor.style.matchAll(/border(?:-(top|bottom|left|right))?: (\d+)px solid transparent;/g))
+                for(const name of side?[side]:Object.keys(width))width[name]=Number(value);
+            return Object.keys(width).filter(name=>width[name]===4);
+        };
+        setPanelPrefs(e,{borderEnabled:true,borderWidth:4,borderColor:'rgb(1,2,3)',borderOpacity:50,borderSides:'all'});
+        assert.deepEqual(reserved().sort(),[...ends].sort(),`position ${position}: only the ends`);
+        assert.ok(panelLayer(e).style.includes('border: 4px solid rgba(1, 2, 3, 0.500);'),'the layer paints all four sides');
+        setPanelPrefs(e,{borderSides:'inner'});
+        assert.deepEqual(reserved(),[],`position ${position}: the inner side only paints`);
+        assert.match(e.actor.style,/border: 0px solid transparent;/,'and a theme border cannot narrow the zones either');
+        assert.match(panelLayer(e).style,/border-(top|bottom|left|right): 4px solid rgba\(1, 2, 3, 0\.500\);/);
+        setPanelPrefs(e,{borderEnabled:false});
+        assert.doesNotMatch(e.actor.style,/border(-\w+)?: \d+px/,'without a border the theme keeps its own');
+        e.ext.disable();assert.equal(e.actor.style,'');assert.equal(e.errors.length,0);
+    }
+});
+
 test('without the Cinnamon 6.6 allocate signal the panel actor is styled directly',()=>{
     const e=environment();e.ext.enable();
     setPanelPrefs(e,{customWidthEnabled:true,widthMode:'fixed',widthPixels:420});
     assert.equal(panelLayer(e),null);
     assert.match(e.actor.style,/background-color: rgba\(30, 30, 30, /);
     e.ext.disable();assert.equal(e.errors.length,0);
+});
+
+// Overview with the timers of its three passes run in order; counts the decoration passes of each phase.
+function overviewCycle(e,during={}){
+    const engine=e.ext._styleEngine,sync=engine.sync.bind(engine),styled={};let phase='';
+    engine.sync=(...args)=>{if(args[5]!==false)styled[phase]=(styled[phase]||0)+1;return sync(...args);};
+    const coordinator=e.ext._nativeInteractionCoordinator;
+    const run=id=>{const source=e.sources.get(id);if(!source)return;e.sources.delete(id);assert.equal(source.fn(),false);};
+    const step=(name,emit)=>{phase=name;emit();during[name]?.();};
+    step('showing',()=>{e.main.overview.visible=true;e.main.overview.emit('showing');});
+    step('shown',()=>{e.main.overview.emit('shown');run(coordinator._overviewStyleSettleId);});
+    step('hiding',()=>e.main.overview.emit('hiding'));
+    step('hidden',()=>{e.main.overview.visible=false;e.main.overview.emit('hidden');});
+    step('settled',()=>run(coordinator.shellSettleSourceId));
+    engine.sync=sync;
+    return styled;
+}
+const modernOverview=e=>{e.imports.gi.Meta.is_wayland_compositor=()=>false;e.main.overview.showAppGrid=()=>{};};
+
+test('an Overview cycle with nothing to change repairs the geometry and leaves the decorations alone',()=>{
+    for(const deferred of [false,true]){
+        const e=environment();if(deferred)modernOverview(e);
+        e.ext.enable();
+        setPanelPrefs(e,{customWidthEnabled:true,widthMode:'fixed',widthPixels:420,edgeOffsetEnabled:true,edgeMargin:12,roundedCornersEnabled:true,cornerRadius:18});
+        settleGeometry(e);
+        const geometry=()=>[e.actor.x,e.actor.y,e.actor.width,e.actor.height],wanted=geometry(),style=e.actor.style;
+        const nudge=()=>e.actor.set_position(0,1040);
+        nudge();
+        const styled=overviewCycle(e,{
+            showing(){assert.deepEqual(geometry(),wanted,'showing places the panel');nudge();},
+            hiding(){assert.deepEqual(geometry(),wanted,'hiding places the panel');},
+            hidden(){nudge();},
+            settled(){assert.deepEqual(geometry(),wanted,'the settled pass places the panel');}
+        });
+        assert.deepEqual(styled,{},`no decoration pass (deferred ${deferred})`);
+        assert.equal(e.actor.style,style);
+        e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+    }
+});
+
+test('decoration work requested during Overview runs once, in the next pass',()=>{
+    for(const deferred of [false,true])for(const phase of ['showing','shown','hidden']){
+        const e=environment();if(deferred)modernOverview(e);
+        e.ext.enable();
+        setPanelPrefs(e,{customWidthEnabled:true,widthMode:'fixed',widthPixels:420,roundedCornersEnabled:true,cornerRadius:18});
+        settleGeometry(e);
+        const styled=overviewCycle(e,{[phase](){e.ext._queueUpdate(1<<1,'1');}});
+        const next={showing:deferred?'shown':'hiding',shown:'hiding',hidden:'settled'}[phase];
+        assert.deepEqual(styled,{[next]:1},`requested at ${phase} (deferred ${deferred})`);
+        assert.equal(e.ext._updateScheduler.pendingPanelDirtyCount,0,'nothing is left waiting');
+        assert.equal(e.ext._updateScheduler.pendingGlobalDirtyMask,0);
+        e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+    }
+});
+
+test('a shell view pass that cannot run keeps the requested work',()=>{
+    const e=environment();e.ext.enable();
+    e.ext._updateScheduler.cancel();e.ext._updateScheduler.clearPending();e.ext._updateScheduler.markPanel('1',1<<1);
+    e.ext._syncing=true;e.ext._syncPendingPanels(1);assert.equal(e.ext._updateScheduler.pendingPanelDirtyCount,1,'a running pass');
+    e.ext._syncing=false;
+    e.globalObj.get_pointer=()=>[e.actor.x+20,e.actor.y+20,256];
+    e.ext._syncPendingPanels(1);
+    assert.equal(e.ext._updateScheduler.pendingPanelDirtyCount,1,'a pressed panel');
+    assert.equal(e.ext._updateScheduler.takePending().panelMasks.get('1')&(1<<1),1<<1);
+    e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+});
+
+test('a panel mode that changes in Overview is still decorated on the way in and out',()=>{
+    for(const deferred of [false,true]){
+        const e=environment(),win=maxWindow();if(deferred)modernOverview(e);
+        e.workspace.windows=[win];e.setFocusWindow(win);e.ext.enable();
+        setPanelPrefs(e,{customWidthEnabled:true,widthMode:'fixed',widthPixels:420,edgeOffsetEnabled:true,edgeMargin:12,adaptiveFullPanelEnabled:true,
+            roundedCornersEnabled:true,cornerRadius:18,transitionDuration:180});
+        settleGeometry(e);
+        const full=e.actor.style;assert.match(full,/border-radius: 0px;/);assert.match(full,/transition-duration: 180;/);
+        const styled=overviewCycle(e,{
+            showing(){assert.match(e.actor.style,deferred?/border-radius: 0px;/:/border-radius: 18px;/);},
+            shown(){assert.match(e.actor.style,/border-radius: 18px;/,'the floating presentation is complete');},
+            hiding(){assert.match(e.actor.style,/border-radius: 0px;/);assert.match(e.actor.style,/transition-duration: 0;/);},
+            settled(){assert.equal(e.actor.style,full,'the settled pass restores the configured transition');}
+        });
+        assert.deepEqual(styled,{[deferred?'shown':'showing']:1,hiding:1,settled:1});
+        e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+    }
+});
+
+test('a window that opens, closes or is minimized updates the indicators without redoing the decorations',()=>{
+    const e=environment(),win=new Window();e.workspace.windows=[win];
+    const windows=[{}],zone=new Actor({width:120,height:40}),item=new Actor({width:60,height:40,styleClass:'grouped-window-list-item-box bottom'});
+    item._delegate={groupState:{metaWindows:windows}};
+    zone.add_child(item);e.actor.add_child(zone);e.panel._leftBox=zone;
+    e.ext.enable();
+    setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorStyle:'dots',windowIndicatorOpenStyle:'dots',windowIndicatorSize:4,roundedCornersEnabled:true,cornerRadius:12});
+    e.flush();settleGeometry(e);
+    const engine=e.ext._styleEngine,markers=()=>engine._windowIndicators.get(item).markers.length;
+    let decorated=0;const sync=engine.sync.bind(engine);engine.sync=(...args)=>{if(args[5]!==false)decorated++;return sync(...args);};
+    assert.equal(markers(),1);
+    const count=n=>{windows.length=0;for(let i=0;i<n;i++)windows.push({});};
+    for(const [signal,n] of [['map',2],['minimize',3],['unminimize',2],['destroy',1]]){
+        count(n);e.globalObj.window_manager.emit(signal);e.flush();
+        assert.equal(markers(),n,`${signal}: the indicator follows the window count`);
+    }
+    count(2);const opened=new Window();e.workspace.windows=[win,opened];e.globalObj.display.emit('window-created',opened);e.flush();
+    assert.equal(markers(),2,'window-created');
+    count(1);win.minimized=true;win.emit('notify::minimized');e.flush();
+    assert.equal(markers(),1,'notify::minimized');
+    assert.equal(decorated,0,'nothing a window does redraws the whole panel');
+    e.workspace.windows=[maxWindow()];setPanelPrefs(e,{adaptiveFullPanelEnabled:true});decorated=0;
+    e.workspace.windows=[];e.globalObj.window_manager.emit('destroy');e.flush();
+    assert.equal(state(e).fullPanelMode,false);assert.equal(decorated,1,'a new panel mode still does');
+    e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+});
+
+// The grouped window list keeps one list of buttons per workspace and shows one of them.
+function workspaceLists(e,...counts){
+    const applet=new Actor({x:0,y:0,width:400,height:68}),stage={};
+    const onStage=actor=>{for(let a=actor;a;a=a.get_parent())if(a===e.actor)return stage;return null;};
+    const lists=counts.map(count=>{
+        const box=new Actor({x:0,y:0,width:60*count,height:68}),buttons=[];box.get_stage=()=>onStage(box);
+        for(let n=0;n<count;n++){
+            const button=new Actor({x:60*n,y:0,width:60,height:68,styleClass:'grouped-window-list-item-box bottom'}),icon=new Actor({x:6,y:10,width:48,height:48});
+            button.style='padding: 2px;';button.add_child(icon);button._delegate={iconBox:icon,groupState:{metaWindows:[{}]}};
+            button.get_stage=()=>onStage(button);box.add_child(button);buttons.push(button);
+        }
+        return {box,buttons};
+    });
+    const show=list=>{for(const child of applet.children)child._parent=null;applet.children=[];applet.add_child(list.box);};
+    show(lists[0]);e.actor.add_child(applet);e.panel._centerBox=applet;
+    const S=e.load('updateScheduler'),pass=()=>e.ext._syncAllPanels(false,S.DIRTY_GEOMETRY|S.DIRTY_WINDOWS|S.DIRTY_CONTENT_ALLOCATION,null);
+    return {lists,pass,go:list=>{show(list);pass();}};
+}
+
+test('the window list of another workspace keeps its decoration while it is away',()=>{
+    const e=environment(),{lists:[first,second,empty],pass,go}=workspaceLists(e,3,2,0);e.ext.enable();
+    setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorStyle:'dots',windowIndicatorOpenStyle:'dots',windowIndicatorBackgroundRadius:28,appIconHoverAnimationEnabled:true,appIconHoverAnimationType:'plank'});
+    const engine=e.ext._styleEngine,St=e.imports.gi.St,Widget=St.Widget;let created=0;
+    St.Widget=class extends Widget{constructor(...args){super(...args);created++;}};
+    const decoration=button=>[engine._itemBackgrounds.get(button).background,...engine._windowIndicators.get(button).markers],before=first.buttons.map(decoration);
+    first.buttons[0].emit('enter-event');assert.notEqual(first.buttons[0]._delegate.iconBox.translation_y,0);
+    go(second);assert.equal(created,4,'a list seen for the first time is decorated');
+    assert.deepEqual(first.buttons.map(button=>button._delegate.iconBox.translation_y),[0,0,0],'no icon waits displaced');
+    created=0;go(first);go(second);go(first);
+    assert.equal(created,0,'a list that comes back already has everything');
+    assert.deepEqual(first.buttons.map(decoration),before);
+    assert.ok(first.buttons.every(button=>button.children.length===3&&button.style.includes('border-radius')));
+    first.buttons[1].emit('enter-event');assert.ok(first.buttons.every(button=>button._delegate.iconBox.translation_y));
+    go(empty);assert.deepEqual(first.buttons.map(button=>button._delegate.iconBox.translation_y),[0,0,0],'also when the other workspace has no buttons');
+    go(second);const [closed,neighbour]=second.buttons;closed.emit('enter-event');assert.notEqual(neighbour._delegate.iconBox.translation_y,0);
+    closed.destroy();second.buttons.shift();pass();assert.equal(neighbour._delegate.iconBox.translation_y,0,'closing a hovered button puts its neighbours back');
+    e.ext.disable();assert.equal(e.errors.length,0);assert.equal(e.sources.size,0);
+});
+
+test('a window list that comes back shows what changed while it was away',()=>{
+    const e=environment(),{lists:[first,second],go}=workspaceLists(e,3,2);e.ext.enable();
+    setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorStyle:'dots',windowIndicatorOpenStyle:'dots',windowIndicatorBackgroundRadius:28,appIconHoverAnimationEnabled:true});
+    const engine=e.ext._styleEngine,[a,b,c]=first.buttons;
+    go(second);
+    a._delegate.groupState.metaWindows=[{},{},{}];b.style='padding: 6px;';b.emit('notify::style');b.emit('style-changed');
+    setPanelPrefs(e,{windowIndicatorBackgroundRadius:10,windowIndicatorOpenColor:'rgba(1,2,3,1)'});
+    const picture=engine._itemBackgrounds.get(a).canvas,painted=picture.invalidations;
+    for(const button of second.buttons)button.width=40;second.buttons[0].emit('allocation-changed');
+    assert.equal(engine._backgroundPanels.get('1').side,40);assert.equal(picture.invalidations,painted,'an absent button keeps its picture');
+    c.destroy();first.buttons.pop();assert.equal(engine._windowIndicators.has(c),false,'a button destroyed while away is forgotten');
+    go(first);
+    assert.equal(engine._windowIndicators.get(a).markers.length,3);assert.ok(engine._windowIndicators.get(a).markers[0].style.includes('rgba(1, 2, 3'));
+    assert.ok(b.style.includes('padding: 6px;')&&b.style.includes('border-radius: 10px'));
+    assert.deepEqual([a,b].map(button=>[engine._itemBackgrounds.get(button).radius,engine._itemBackgrounds.get(button).side]),[[10,60],[10,60]]);
+    // Whatever is away when the extension leaves is restored too.
+    go(second);e.ext.disable();
+    assert.deepEqual([a,b,...second.buttons].map(button=>button.style),['padding: 2px;','padding: 6px;','padding: 2px;','padding: 2px;']);
+    assert.ok([a,b,...second.buttons].every(button=>button.children.length===1&&button._signals.size===0));
+    assert.equal(e.errors.length,0);assert.equal(e.sources.size,0);
+});
+
+test('a button taken out of its window list loses its decoration',()=>{
+    const e=environment(),{lists:[first],pass}=workspaceLists(e,2);e.ext.enable();
+    setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorBackgroundRadius:28});
+    const engine=e.ext._styleEngine,button=first.buttons[1];
+    first.box.children.pop();button._parent=null;pass();
+    assert.equal(engine._windowIndicators.has(button),false);assert.equal(engine._itemBackgrounds.has(button),false);
+    assert.equal(button.style,'padding: 2px;');assert.equal(button.children.length,1);
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
+
+test('a pass measures and paints each button background once',()=>{
+    const e=environment(),Clutter=e.imports.gi.Clutter,Canvas=Clutter.Canvas,paints=new Map();
+    // Clutter draws inside set_size() and invalidate(), before they return.
+    Clutter.Canvas=class extends Canvas{
+        set_size(width,height){super.set_size(width,height);this.invalidate();return true;}
+        invalidate(){super.invalidate();this.emit('draw',new Proxy({},{get:(_t,name)=>()=>{if(name==='fill')paints.set(this,(paints.get(this)||0)+1);}}),this.width,this.height);}
+    };
+    const {lists:[first],pass}=workspaceLists(e,2);e.ext.enable();
+    setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorBackgroundRadius:28,appIconHoverAnimationEnabled:true,roundedCornersEnabled:true,cornerRadius:18});
+    const engine=e.ext._styleEngine,measures=new Map(),frame=engine._panelLocalFrame;
+    engine._panelLocalFrame=function(panel,target){measures.set(target,(measures.get(target)||0)+1);return frame.call(this,panel,target);};
+    const canvas=button=>engine._itemBackgrounds.get(button).canvas,background=button=>engine._itemBackgrounds.get(button).background;
+    const count=run=>{paints.clear();measures.clear();run();};
+    const added=new Actor({x:120,y:0,width:60,height:68,styleClass:'grouped-window-list-item-box bottom'}),icon=new Actor({x:6,y:10,width:48,height:48});
+    added.add_child(icon);added._delegate={iconBox:icon,groupState:{metaWindows:[{}]}};first.box.add_child(added);
+    count(pass);
+    assert.equal(paints.get(canvas(added)),1,'a new button');assert.ok((measures.get(background(added))||0)<=1);
+    assert.equal(paints.size,1,'the others are not painted again');
+    for(const look of [{windowIndicatorOpenBackgroundOpacity:40},{windowIndicatorBackgroundRadius:12}]){
+        count(()=>setPanelPrefs(e,look));
+        for(const button of [...first.buttons,added]){assert.equal(paints.get(canvas(button)),1,Object.keys(look)[0]);assert.ok((measures.get(background(button))||0)<=1);}
+    }
+    count(()=>e.ext._syncAllPanels(true));assert.equal(paints.size,0,'nothing changed');
+    // Outside a pass every change is still painted at once.
+    count(()=>{added.width=50;added.emit('allocation-changed');});assert.ok(paints.get(canvas(added))>=1);
+    // A pass that fails halfway leaves nothing unpainted.
+    const edges=engine._syncRoundedEdgeActors;engine._syncRoundedEdgeActors=()=>{throw new Error('halfway');};
+    count(()=>setPanelPrefs(e,{windowIndicatorBackgroundRadius:20}));assert.equal(paints.get(canvas(added)),1);
+    engine._syncRoundedEdgeActors=edges;assert.equal(e.errors.length,1);e.errors.length=0;
+    count(()=>{added.width=60;added.emit('allocation-changed');});assert.ok(paints.get(canvas(added))>=1);
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
+
+test('buttons in the same state share one reading of the native colour',()=>{
+    const e=environment(),St=e.imports.gi.St,{lists:[first],pass}=workspaceLists(e,4);let probes=0;
+    // St hands the same theme node to every actor with the same parent, classes and state.
+    const nodes=new Map(),theme=name=>{const key=name.join();if(!nodes.has(key))nodes.set(key,{get_parent:()=>null,get_theme:()=>null,get_element_type:()=>'StWidget',get_element_id:()=>null,
+        get_element_classes:()=>['grouped-window-list-item-box'],get_pseudo_classes:()=>name,get_background_color:()=>({red:0,green:0,blue:0,alpha:0})});return nodes.get(key);};
+    for(const button of first.buttons){button._delegate.groupState.metaWindows=[];button.get_theme_node=()=>theme([...button.pseudos]);button.get_important=()=>false;}
+    St.ThemeContext={get_for_stage:()=>({})};
+    St.ThemeNode={new:(...args)=>{probes++;const hover=args[6].includes('hover');return {get_background_color:()=>({red:hover?90:40,green:80,blue:120,alpha:128})};}};
+    e.ext.enable();setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorBackgroundRadius:28,appIconHoverAnimationEnabled:true});
+    const engine=e.ext._styleEngine,red=()=>first.buttons.map(button=>engine._itemBackgrounds.get(button).color.red);
+    assert.deepEqual(red(),[40,40,40,40]);assert.equal(probes,1);
+    first.buttons[2].pseudos.add('hover');first.buttons[2].emit('notify::hover');assert.deepEqual(red(),[40,40,90,40]);assert.equal(probes,2);
+    first.buttons[2].pseudos.delete('hover');first.buttons[2].emit('notify::hover');assert.deepEqual(red(),[40,40,40,40]);assert.equal(probes,2,'a state seen before costs nothing');
+    // Another inline style is another colour, and a new theme brings new nodes.
+    first.buttons[0].style='background-color: red;';pass();assert.equal(probes,2);e.ext._syncAllPanels(true);assert.equal(probes,3);
+    nodes.clear();first.buttons[1].emit('notify::hover');assert.equal(probes,4);
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
+
+test('a workspace switch places every panel and decorates only those that changed',()=>{
+    const e=environment(),p2=addPanel(e,{id:2,monitor:1});e.setPanels([e.panel,p2]);e.ext.enable();
+    setPanelEnabled(e,'2');
+    for(const id of ['1','2'])setPanelPrefs(e,{customWidthEnabled:true,widthMode:'fixed',widthPixels:420,edgeOffsetEnabled:true,edgeMargin:12,roundedCornersEnabled:true,cornerRadius:12},id);
+    e.flush();settleGeometry(e);settleGeometry(e,'2');
+    const geometry=a=>[a.x,a.y,a.width,a.height],wanted=[geometry(e.actor),geometry(p2.actor)];
+    const engine=e.ext._styleEngine,decorated=[],sync=engine.sync.bind(engine);
+    engine.sync=(...args)=>{if(args[5]!==false)decorated.push(args[1].panelId);return sync(...args);};
+    const change=during=>{
+        decorated.length=0;e.globalObj.window_manager.emit('switch-workspace');during?.();
+        e.globalObj.window_manager.emit('switch-workspace-complete');
+        const id=e.ext._nativeInteractionCoordinator.workspaceSettleSourceId,source=e.sources.get(id);assert.ok(source);e.sources.delete(id);source.fn();
+    };
+    change(()=>{e.actor.set_position(0,1040);p2.actor.set_position(1920,1040);});
+    assert.deepEqual([geometry(e.actor),geometry(p2.actor)],wanted,'both panels are placed');
+    assert.deepEqual(decorated,[]);
+    // A full window list keeps its size when the other workspace brings a new button.
+    const zone=new Actor({width:120,height:40}),button=new Actor({width:60,height:40,styleClass:'grouped-window-list-item-box bottom'});
+    button._delegate={groupState:{metaWindows:[{},{}]}};
+    e.actor.add_child(zone);e.panel._leftBox=zone;setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorStyle:'dots',windowIndicatorOpenStyle:'dots'});
+    change(()=>zone.add_child(button));
+    assert.equal(engine._windowIndicators.get(button)?.markers.length,2);assert.deepEqual(decorated,[]);
+    change(()=>e.ext._queueUpdate(1<<1,'2'));
+    assert.deepEqual(decorated,['2'],'the work requested during the animation');
+    e.flush();assert.deepEqual(decorated,['2'],'once');
+    e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
 });
 
 test('Overview exit timing preserves nested native owners and clears closing state on reopen or disable',()=>{
@@ -4950,7 +5328,7 @@ test('moving one rounded window does not enumerate or repaint the other windows'
     e.setActors(actors);
     let changes=0,enumerations=0;
     const r=new (e.load('windowRounder').WindowRounder)(()=>changes++);
-    r.configure({radius:12,skipMaximized:true,skipTiled:true,exclude:''});e.flush();
+    r.configure({radius:12,skipMaximized:true,skipTiled:true,exclude:''});e.flush();finishRounding(e,r);
     const original=r._actors.bind(r);r._actors=()=>{enumerations++;return original();};
     const effect=[...actors[0].effects.values()][0];let repaints=0;
     effect.queue_repaint=()=>repaints++;
@@ -5753,6 +6131,16 @@ test('a failing notification does not stop the extension from loading',()=>{
     e.main.warningNotify=()=>{throw new Error('no message tray');};
     e.ext.enable();e.flush();assert.equal(e.ext._enabled,true);
     e.ext.disable();assert.equal(e.sources.size,0);
+});
+test('unreadable panel profiles keep the panels native, stay untouched and tell the user once',()=>{
+    for(const raw of ['{broken','[]','{"version":99,"profiles":{}}']){
+        const e=environment(),notices=[];e.main.warningNotify=(title,body)=>notices.push([title,body]);
+        e.ext.settings.setExternalValue('panel-profiles-json',raw);e.ext.enable();e.flush();
+        assert.equal(notices.length,1,`${raw}: panels lost their look, so the user must be told why`);
+        assert.ok(notices[0].every(text=>typeof text==='string'&&text.length>0));
+        assert.equal(e.ext._panelStates.size,0);assert.equal(e.ext.settings.getValue('panel-profiles-json'),raw);
+        e.ext.disable();assert.equal(e.sources.size,0);
+    }
 });
 test('accepted settings never notify',()=>{
     const e=environment(),notices=[];e.main.warningNotify=(...args)=>notices.push(args);

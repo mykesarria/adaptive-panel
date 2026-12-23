@@ -50,7 +50,11 @@ const DIRTY_CONTENT_ALLOCATION = SchedulerModule.DIRTY_CONTENT_ALLOCATION;
 const DIRTY_ALL = SchedulerModule.DIRTY_ALL;
 
 // Common invalidation bundles keep equivalent event paths aligned.
-const DIRTY_WINDOW_LAYOUT = DIRTY_WINDOWS | DIRTY_GEOMETRY | DIRTY_STYLE | DIRTY_STRUT | DIRTY_DIAGNOSTICS;
+// A window that opens, closes or is minimized can add, remove or change window
+// buttons (the list keeps its size when it is full, so nothing else announces
+// them), but not the other decorations: a new panel mode or opacity brings its
+// own style pass.
+const DIRTY_WINDOW_LAYOUT = DIRTY_WINDOWS | DIRTY_GEOMETRY | DIRTY_CONTENT_ALLOCATION | DIRTY_STRUT | DIRTY_DIAGNOSTICS;
 const DIRTY_GEOMETRY_RESERVATION = DIRTY_GEOMETRY | DIRTY_WINDOWS | DIRTY_STRUT | DIRTY_DIAGNOSTICS;
 const DIRTY_WINDOW_STYLE = DIRTY_WINDOWS | DIRTY_STYLE | DIRTY_DIAGNOSTICS;
 
@@ -148,6 +152,7 @@ AdaptivePanel.prototype = {
             isEnabled: () => this._enabled,
             readPanelEditMode: () => CinnamonAdapter.isPanelEditMode(),
             syncAll: (force, globalMask, panelMasks) => this._syncAllPanels(force, globalMask, panelMasks),
+            syncPending: mask => this._syncPendingPanels(mask),
             invalidateWindowSnapshot: () => this._windowTracker.invalidateSnapshot(),
             watchExistingWindows: () => this._windowTracker.watchExistingWindows(),
             prepareTopologyChange: () => this._panelStateManager.prepareTopologyChange(),
@@ -172,7 +177,8 @@ AdaptivePanel.prototype = {
             requestRefresh: (panel, state) => this._panelGeometryManager.requestRefresh(panel, state),
             onWindowItemsChanged: panelId => this._queueUpdate(DIRTY_STYLE | DIRTY_DIAGNOSTICS, panelId),
             onError: message => global.logError(`[${UUID}] ${message}`),
-            isTransitionSuppressed: () => this._nativeInteractionCoordinator?.styleTransitionSuppressed === true
+            isTransitionSuppressed: () => this._nativeInteractionCoordinator?.styleTransitionSuppressed === true,
+            onTransitionSuppressed: panelId => this._updateScheduler.markPanel(panelId, DIRTY_STYLE)
         });
         this._panelStateManager = new PanelStateModule.PanelStateManager({
             getCurrentPanelById: panelId => this._getCurrentPanelById(panelId),
@@ -323,7 +329,7 @@ AdaptivePanel.prototype = {
             isPanelEditModeActive: () => this._nativeInteractionCoordinator.panelEditModeActive,
             isCinnamonOwned: () => this._panelOwnership.isCinnamonOwned(),
             queueUpdate: (mask, panelId) => this._queueUpdate(mask, panelId),
-            windowLayoutMask: DIRTY_WINDOW_LAYOUT,
+            windowLayoutMask: DIRTY_WINDOW_LAYOUT | DIRTY_STYLE,
             geometryReservationMask: DIRTY_GEOMETRY_RESERVATION,
             windowStyleMask: DIRTY_WINDOW_STYLE,
             styleGeometryDiagnosticsMask: DIRTY_STYLE | DIRTY_GEOMETRY | DIRTY_DIAGNOSTICS,
@@ -400,6 +406,7 @@ AdaptivePanel.prototype = {
             },
             isOverviewTransitionActive: () => this._panelOwnership.nativeReasons.includes("shell:overview"),
             isOverviewStyleDeferred: () => this._nativeInteractionCoordinator.overviewStyleDeferred,
+            onStyleDeferred: (panelId, mask) => this._updateScheduler.markPanel(panelId, mask),
             scheduleGeometrySettle: panelId => this._panelRuntimeObserver.scheduleGeometrySettle(panelId),
             panelGeometryManager: this._panelGeometryManager,
             panelPositionName: panel => this._panelPositionName(panel),
@@ -491,10 +498,22 @@ AdaptivePanel.prototype = {
                         throw new Error("Settings appeared before installation; write cancelled");
                     }
                     const raw = JSON.stringify(this.settingsData, null, 4);
-                    const [ok, etag] = this.file.replace_contents(ByteArray.fromString(raw),
-                        this._etag ?? null, false, Gio.FileCreateFlags.NONE, null);
-                    if (!ok) throw new Error("Could not save settings");
-                    this._etag = etag;
+                    const fresh = this._sourceContents === undefined;
+                    const stream = fresh ? this.file.create(Gio.FileCreateFlags.NONE, null)
+                        : this.file.replace(this._etag ?? null, false, Gio.FileCreateFlags.NONE, null);
+                    try {
+                        if (!stream.write_all(ByteArray.fromString(raw), null)[0])
+                            throw new Error("Could not save settings");
+                    } catch (error) {
+                        // Only a cancelled close keeps the saved file: replace_contents() swaps in the partial copy when the disk is full.
+                        const cancelled = new Gio.Cancellable();
+                        cancelled.cancel();
+                        try { stream.close(cancelled); } catch { }
+                        if (fresh) try { this.file.delete(null); } catch { }
+                        throw error;
+                    }
+                    stream.close(null);
+                    this._etag = stream.get_etag();
                     this._sourceContents = raw;
                 }
             })(this, this.metadata.uuid);
@@ -610,8 +629,6 @@ AdaptivePanel.prototype = {
             message => global.logError(`[${UUID}] ${message}`)
         );
         this._initSettings();
-        if (!this.settings)
-            this._notifySettingsRefused();
         this._enabled = true;
         this._exportDiagnostics();
         this._nativeInteractionCoordinator.initialize();
@@ -629,6 +646,8 @@ AdaptivePanel.prototype = {
         if (!shellViewActive)
             this._windowTracker.handleShowingDesktopChanged();
         this._ensurePanelProfiles();
+        if (!this.settings || this._invalidProfiles)
+            this._notifySettingsRefused();
         for (const panelId of Object.keys(this._panelHeightManager.readBaselines())) {
             const panel = this._getCurrentPanelById(panelId);
             const profile = this._profilesDoc.profiles[panelId];
@@ -693,7 +712,7 @@ AdaptivePanel.prototype = {
             this._signalRegistry.connect(source, "showing", () => {
                 this._nativeInteractionCoordinator.beginShellTransition(name, deferOverviewStyle());
                 if (name === "overview")
-                    this._nativeInteractionCoordinator.syncShellView();
+                    this._nativeInteractionCoordinator.syncShellView(true);
                 if (this._panelOwnership.nativeReasons.some(reason => !["shell:overview", "shell:expo", "shell-settle"].includes(reason)))
                     return;
                 // Overview replacements can map a cold dock without calling Cinnamon's native show.
@@ -1068,7 +1087,7 @@ AdaptivePanel.prototype = {
                 this._rounder = null;
             }
             this._rounderError = String(e);
-            global.logError(`[${UUID}] experimental window corners unavailable: ${e}`);
+            global.logError(`[${UUID}] window corners unavailable: ${e}`);
         }
     },
 
@@ -1150,7 +1169,8 @@ AdaptivePanel.prototype = {
                 (currentFrame && GeometryEngine.rectsTouchOrOverlap(currentFrame, geometry, tolerance)))
                 panelIds.push(panelId);
         }
-        this._updateScheduler.queuePanels(mask, panelIds, change === undefined ? DIRTY_WINDOW_STYLE : DIRTY_DIAGNOSTICS);
+        this._updateScheduler.queuePanels(mask, panelIds,
+            change === undefined ? DIRTY_WINDOWS | DIRTY_CONTENT_ALLOCATION | DIRTY_DIAGNOSTICS : DIRTY_DIAGNOSTICS);
         if (this._panelOwnership.isCinnamonOwned())
             for (const key of panelIds) this._panelRuntimeObserver.scheduleContentSettle(key);
     },
@@ -1318,6 +1338,14 @@ AdaptivePanel.prototype = {
             this._metrics.totalSyncMs += elapsed;
             this._metrics.worstSyncMs = Math.max(this._metrics.worstSyncMs, elapsed);
         }
+    },
+
+    /** The requested work plus `mask`, instead of a complete pass. */
+    _syncPendingPanels: function(this: AP.Controller, mask: number): void {
+        if (!this._enabled || this._syncing)
+            return;
+        const pending = this._updateScheduler.takePending();
+        this._syncAllPanels(false, pending.globalMask | mask, pending.panelMasks);
     },
 
     _restorePanel: function(this: AP.Controller, panel: Gjs.Panel | null, state: AP.PanelState | null | undefined): void {

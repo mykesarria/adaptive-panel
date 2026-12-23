@@ -192,6 +192,9 @@ class PanelSyncCoordinator implements AP.PanelSyncCoordinatorInstance {
         const needsStyle = decorations || ((needsWindowState || needsGeometry) && (state.lastOpacity !== opacity ||
             this._options.styleEngine.readActorStyle(state.actor) !== state.lastStyle));
         const deferStyle = this._options.isOverviewStyleDeferred?.() === true;
+        const deferred = needsStyle ? DIRTY_STYLE : dirty & (DIRTY_CONTENT_ALLOCATION | DIRTY_WINDOW_FOCUS);
+        if (deferStyle && deferred)
+            this._options.onStyleDeferred?.(state.panelId, deferred);
         if (needsStyle && !deferStyle) {
             this._options.styleEngine.sync(panel, state, prefs, opacity, force, decorations);
             // Theme/style allocation callbacks can restore native geometry.

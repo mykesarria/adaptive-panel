@@ -88,7 +88,7 @@ tex_image(0x0DE1,0,0x1908,SIZE,SIZE,0,0x1908,0x1401,C.cast(buf,ptr))
 ui1(location(prog,b'cogl_sampler0'),0)
 u4(location(prog,b'ap_paint_rect'),0,0,SIZE,SIZE)
 u4(location(prog,b'ap_frame_rect'),FRAME_X,FRAME_Y,FRAME_W,FRAME_H)
-u1(location(prog,b'ap_radius'),RADIUS);u1(location(prog,b'ap_clip_enabled'),1)
+u1(location(prog,b'ap_texel'),1);u1(location(prog,b'ap_radius'),RADIUS);u1(location(prog,b'ap_clip_enabled'),1)
 viewport=function(GL,'glViewport',None,[i,i,i,i]);begin=function(GL,'glBegin',None,[ui]);vertexf=function(GL,'glVertex2f',None,[f,f]);end=function(GL,'glEnd',None,[])
 read=function(GL,'glReadPixels',None,[i,i,i,i,ui,ui,ptr]);clear=function(GL,'glClear',None,[ui]);finish=function(GL,'glFinish',None,[])
 def render():
@@ -101,8 +101,23 @@ def source_pixel(x,y):return tuple(raw[4*(y*SIZE+x):4*(y*SIZE+x)+4])
 data=render()
 # Centre stays opaque and colour remains the same after unpremultiply/recompose.
 assert pixel(data,48,48)[3] >= 254,pixel(data,48,48)
-# The two-pixel straight-edge band still receives the original antialiasing.
-assert 230 <= pixel(data,FRAME_X+FRAME_W-1,48)[3] < 254, pixel(data,FRAME_X+FRAME_W-1,48)
+# Only the corners change: on all four straight edges the last window pixel and the
+# first shadow pixel stay native, at scale 1 and on a scale-2 (HiDPI) texture.
+def assert_native_edges(rendered,label):
+    for across in range(-3,4):
+        for x,y in ((FRAME_X+across,48),(FRAME_X+FRAME_W-1-across,48),(48,FRAME_Y+across),(48,FRAME_Y+FRAME_H-1-across)):
+            got,want=pixel(rendered,x,y),source_pixel(x,y)
+            assert all(abs(g-w)<=2 for g,w in zip(got,want)),(label,across,(x,y),got,want)
+assert_native_edges(data,'scale 1')
+u4(location(prog,b'ap_paint_rect'),0,0,SIZE/2,SIZE/2);u1(location(prog,b'ap_texel'),0.5);u1(location(prog,b'ap_radius'),RADIUS/2)
+u4(location(prog,b'ap_frame_rect'),FRAME_X/2,FRAME_Y/2,FRAME_W/2,FRAME_H/2)
+hidpi=render();assert_native_edges(hidpi,'scale 2')
+assert all(abs(g-w)<=2 for g,w in zip(hidpi,data)),'the same window in physical pixels must look the same at scale 2'
+u4(location(prog,b'ap_paint_rect'),0,0,SIZE,SIZE);u1(location(prog,b'ap_texel'),1);u1(location(prog,b'ap_radius'),RADIUS)
+u4(location(prog,b'ap_frame_rect'),FRAME_X,FRAME_Y,FRAME_W,FRAME_H)
+# The curve itself is still antialiased.
+arc=[pixel(data,x,y)[3] for y in range(FRAME_Y,FRAME_Y+RADIUS) for x in range(FRAME_X,FRAME_X+RADIUS)]
+assert sum(100 < v < 250 for v in arc) >= RADIUS//2,arc
 # A straight top shadow pixel must be preserved because its remapped sample is itself.
 straight=(48,10)
 assert abs(pixel(data,*straight)[3]-source_pixel(*straight)[3]) <= 2,(pixel(data,*straight),source_pixel(*straight))

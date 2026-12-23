@@ -267,7 +267,7 @@
     },
     "window-corners-section": {
       "type": "section",
-      "title": "Window corners (experimental)",
+      "title": "Window corners",
       "keys": [
         "window-corners-info",
         "window-corners-enabled",
@@ -882,12 +882,12 @@
   },
   "window-corners-info": {
     "type": "label",
-    "description": "Experimental compositor effect on X11 and Wayland. Wayland apps may already draw their own rounded corners; increasing the radius can clip further, while reducing it cannot restore transparent pixels the app did not draw. Does not change the GTK theme or click area."
+    "description": "Compositor effect on X11 and Wayland. A rounded window that keeps changing, such as a video, can double the work of the graphics card; a still window, or one hidden behind a maximized or fullscreen one, costs almost nothing. Wayland apps may already draw their own rounded corners; increasing the radius can clip further, while reducing it cannot restore transparent pixels the app did not draw. Does not change the GTK theme or click area."
   },
   "window-corners-enabled": {
     "type": "switch",
     "default": false,
-    "description": "Round windows (experimental)"
+    "description": "Round windows"
   },
   "window-corner-radius": {
     "type": "spinbutton",

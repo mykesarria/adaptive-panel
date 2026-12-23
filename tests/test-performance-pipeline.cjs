@@ -9,12 +9,12 @@ const sourceRoot = process.env.AP_PERFORMANCE_SOURCE_ROOT || path.join(__dirname
 const fixture = fs.readFileSync(path.join(__dirname, 'test-extension.js'), 'utf8').split(/^test\(/m)[0]
     .replace("const code=fs.readFileSync(path.join(root,name+'.js'),'utf8');", 'const code=readRuntime(name);');
 const moduleFixture = {exports:{}};
-vm.runInNewContext(fixture + '\nmodule.exports={environment,addPanel,Actor,Window,SignalObject,setPanelPrefs,setPanelEnabled};',
+vm.runInNewContext(fixture + '\nmodule.exports={environment,finishRounding,addPanel,Actor,Window,SignalObject,setPanelPrefs,setPanelEnabled};',
     {require,__dirname,process,console,module:moduleFixture,readRuntime:name=>ts.transpileModule(
         fs.readFileSync(path.join(sourceRoot, name+'.ts'),'utf8'),
         {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText},
     {filename:'performance-pipeline-fixture.js'});
-const {environment,addPanel,Actor,Window,SignalObject,setPanelPrefs,setPanelEnabled} = moduleFixture.exports;
+const {environment,finishRounding,addPanel,Actor,Window,SignalObject,setPanelPrefs,setPanelEnabled} = moduleFixture.exports;
 function test(name,fn) {if(process.env.AP_TEST_FILTER&&!name.includes(process.env.AP_TEST_FILTER))return;fn();console.log('OK '+name);}
 function finishProfile(e) {
     const coordinator=e.ext._nativeInteractionCoordinator,id=coordinator.profileSettleSourceId;
@@ -148,6 +148,8 @@ test('performance pipeline: window rounding skips focus and only reconciles a kn
     e.ext._syncWindowRounder();
     e.flush();
     const rounder=e.ext._rounder;
+    finishRounding(e);
+    assert.ok(actors.every(actor=>actor.effects.size===1));
     const enumerate=rounder._actors.bind(rounder), update=rounder._updateFrame.bind(rounder);
     let enumerations=0, frames=[];
     rounder._actors=()=>{enumerations++;return enumerate();};

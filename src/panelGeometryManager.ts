@@ -412,7 +412,7 @@ class PanelGeometryManager implements AP.PanelGeometryManagerInstance {
         // The inner border lies on the cross axis; "all" also covers both ends.
         const border = prefs.borderEnabled && prefs.borderSides !== "inner"
             ? Math.round(clamp(prefs.borderWidth, 1, 1, 4) * scale) : 0;
-        return Math.round(first + center + last + 2 * padding + 2 * border);
+        return Math.round(first + center + last + 2 * padding + 2 * border - CinnamonAdapter.getScrollArrowsLength(panel, !horizontal, padding));
     }
 }
 

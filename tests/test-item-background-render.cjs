@@ -25,8 +25,8 @@ ${geometry}
 const actor={width:56,height:68};
 const canvas={width:56,height:68};
 const background={};
-const drawing={background,radius:64,color:{red:100,green:120,blue:140},opacity:25};
-const engine={_itemBackgrounds:new Map([[actor,drawing]]),_windowItemAlive:()=>true};
+const drawing={panelId:'1',background,radius:64,color:{red:100,green:120,blue:140},opacity:25};
+const engine={_unfinishedPanelId:null,_itemBackgrounds:new Map([[actor,drawing]]),_windowItemAlive:()=>true};
 const draw=(function(){return ${draw};}).call(engine);
 for(const scale of [1,2])for(const vertical of [false,true]){
  global.ui_scale=scale;

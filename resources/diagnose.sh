@@ -29,7 +29,8 @@ fi
 
 section "Configuracao efetiva"
 if [[ -f "${CFG}" ]]; then
-    python3 - "${CFG}" <<'PYCFG' 2>/dev/null || true
+    # -I: never import modules from the folder the script is run from.
+    python3 -I - "${CFG}" <<'PYCFG' 2>/dev/null || true
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     d = json.load(f)
@@ -101,7 +102,7 @@ else
 fi
 
 section "Estado em tempo real do Adaptive Panel"
-if ! /usr/bin/python3 - "${STATE}" "${DIR}/metadata.json" <<'PYSTATE' 2>/dev/null
+if ! /usr/bin/python3 -I - "${STATE}" "${DIR}/metadata.json" <<'PYSTATE' 2>/dev/null
 import json, sys
 try:
     from gi.repository import Gio

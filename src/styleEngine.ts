@@ -33,6 +33,7 @@ interface WindowIndicatorRecord {
     markerStyle?: AP.PanelProfileValues["windowIndicatorStyle"];
     lastLayout?: { windows: number; focused: boolean; active: boolean; width: number; height: number };
     animatedIconBox?: Gjs.Actor | null;
+    away?: boolean;
     animationTarget?: { x: number; y: number };
 }
 
@@ -77,6 +78,7 @@ interface ItemBackgroundRecord {
     buttonSide: number;
     offsetX: number;
     offsetY: number;
+    unpainted?: boolean;
 }
 
 function itemBackgroundRect(width: number, height: number, radius: number, cx = width / 2, cy = height / 2, commonSide = Math.min(width, height)): Gjs.Rect & { radius: number } {
@@ -194,6 +196,8 @@ class StyleEngine implements AP.StyleEngineInstance {
     private _panelLayers = new Map<string, PanelLayerRecord>();
     private _iconColors = new Map<string, Gjs.Rgb | null>();
     private _animationResets = new Set<string>();
+    private _nativeColors = new WeakMap<Gjs.ThemeNode, Map<string, { color: Gjs.Rgb; opacity: number }>>();
+    private _unfinishedPanelId: string | null = null;
     private _animatedIcons = new Set<WindowIndicatorRecord>();
 
     constructor(options: AP.StyleEngineOptions) {
@@ -285,13 +289,13 @@ class StyleEngine implements AP.StyleEngineInstance {
             return;
         }
         this._backgroundPanels.set(state.panelId, { actor: state.actor!, radius: prefs.roundedCornersEnabled && !state.fullPanelMode ? prefs.cornerRadius * (Number(global.ui_scale) || 1) : 0, side: 0 });
-        this._applyStyle(panel, state, prefs, opacity, force);
-        this._syncPanelAppletStyles(panel, state, prefs);
-        this._syncWindowIndicators(panel, state, prefs);
-        this._syncRoundedEdgeActors(panel, state, prefs);
-        this._syncPanelMasks(panel, state, prefs);
-        for (const record of this._itemBackgrounds.values())
-            if (record.panelId === state.panelId) this._clipItemBackground(record);
+        this._paintButtonsOnce(state.panelId, () => {
+            this._applyStyle(panel, state, prefs, opacity, force);
+            this._syncPanelAppletStyles(panel, state, prefs);
+            this._syncWindowIndicators(panel, state, prefs);
+            this._syncRoundedEdgeActors(panel, state, prefs);
+            this._syncPanelMasks(panel, state, prefs);
+        });
     }
 
     syncFocusedIndicators(panelId: string): void {
@@ -311,10 +315,41 @@ class StyleEngine implements AP.StyleEngineInstance {
             }
             hover.canvas?.canvas.invalidate();
         }
-        this._syncWindowIndicators(panel, state, prefs, true);
-        this._syncRoundedEdgeActors(panel, state, prefs);
-        for (const record of this._itemBackgrounds.values())
-            if (record.panelId === state.panelId) this._clipItemBackground(record);
+        this._paintButtonsOnce(state.panelId, () => {
+            this._syncWindowIndicators(panel, state, prefs, true);
+            this._syncRoundedEdgeActors(panel, state, prefs);
+        });
+    }
+
+    // A pass changes the same button several times. Its place in the panel is
+    // measured, and its background painted, only after the last change.
+    private _paintButtonsOnce(panelId: string, change: () => void): void {
+        this._unfinishedPanelId = panelId;
+        try { change(); }
+        finally {
+            this._unfinishedPanelId = null;
+            const panel = this._backgroundPanels.get(panelId);
+            const frames = new Map<Gjs.Actor, AP.RectVector | null>();
+            for (const record of this._itemBackgrounds.values()) {
+                if (record.panelId !== panelId) continue;
+                const list = record.actor.get_parent?.();
+                let frame = list && frames.get(list);
+                if (list && panel && frame === undefined)
+                    frames.set(list, frame = this._panelLocalFrame(panel.actor, list));
+                if (!frame) continue;
+                // Buttons of one list share the way up to the panel.
+                let [x, y] = frame;
+                for (const actor of [record.actor, record.background]) {
+                    if (!actor) continue;
+                    const box = actor.allocation;
+                    const valid = box && box.x2 > box.x1 && box.y2 > box.y1;
+                    x -= (valid ? box.x1 : actor.x) + (actor.translation_x || 0);
+                    y -= (valid ? box.y1 : actor.y) + (actor.translation_y || 0);
+                }
+                this._clipItemBackground(record, [x, y, frame[2], frame[3]]);
+                if (record.unpainted) record.canvas.invalidate();
+            }
+        }
     }
 
     restoreDecorations(panel: Gjs.Panel, state: AP.PanelState): void {
@@ -403,8 +438,8 @@ class StyleEngine implements AP.StyleEngineInstance {
     /**
      * Panel border drawn by St itself. Cinnamon 6.6 and 6.8.5+ allocate the
      * panel zones inside the border, so it takes its width from the applets
-     * (fit-to-content adds it back to the length). The "inner" side is the one
-     * facing the rest of the screen.
+     * (fit-to-content adds it back to the length; see _shellBorder for the
+     * thickness on 6.6). The "inner" side is the one facing the rest of the screen.
      */
     private _border(panel: Gjs.Panel, prefs: AP.PanelProfileValues): string[] {
         if (!prefs.borderEnabled)
@@ -466,6 +501,13 @@ class StyleEngine implements AP.StyleEngineInstance {
         return lines.filter(line => !!line).join("\n");
     }
 
+    private _buildStyleWithoutTransition(panel: Gjs.Panel, state: AP.PanelState, prefs: AP.PanelProfileValues, opacity: number, regular: string): string {
+        const style = this._buildStyle(panel, state, prefs, opacity, true);
+        if (style !== regular)
+            this._options.onTransitionSuppressed?.(state.panelId);
+        return style;
+    }
+
     private _applyStyle(panel: Gjs.Panel, state: AP.PanelState, prefs: AP.PanelProfileValues, opacity: number, force: boolean): void {
         let actor: Gjs.StActor | null = null;
         try { actor = panel.actor; } catch (e) { actor = null; }
@@ -491,7 +533,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         // The suppressed variant differs from the regular one in its duration
         // alone, so the regular pass that follows restores it without a repaint.
         if (this._options.isTransitionSuppressed?.() === true) {
-            const suppressed = this._buildStyle(panel, state, prefs, opacity, true);
+            const suppressed = this._buildStyleWithoutTransition(panel, state, prefs, opacity, style);
             if (state.lastStyle === suppressed && current === suppressed) {
                 this._options.metrics.styleWritesAvoided++;
                 return;
@@ -519,7 +561,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         let layerCurrent: string | null = null;
         try { layerCurrent = layer.actor.get_style(); } catch (e) { layerCurrent = null; }
         if (this._options.isTransitionSuppressed?.() === true && layerCurrent !== style)
-            style = this._buildStyle(panel, state, prefs, opacity, true);
+            style = this._buildStyleWithoutTransition(panel, state, prefs, opacity, style);
         const panelChanged = current !== shell || state.lastStyle !== shell;
         if (!panelChanged && layerCurrent === style) {
             this._options.metrics.styleWritesAvoided++;
@@ -544,8 +586,8 @@ class StyleEngine implements AP.StyleEngineInstance {
     }
 
     // What stays on the panel actor while the layer paints: the native inline
-    // style, a transparent paint and the same border widths, so the applet
-    // zones keep their content box. It changes only with the border profile.
+    // style, a transparent paint and the border width at both ends of the panel.
+    // It changes only with the border profile.
     private _buildShellStyle(panel: Gjs.Panel, state: AP.PanelState, prefs: AP.PanelProfileValues): string {
         let base = state.originalStyle ? String(state.originalStyle).trim() : "";
         if (base && !base.endsWith(";"))
@@ -561,8 +603,20 @@ class StyleEngine implements AP.StyleEngineInstance {
             "border-image: none;",
             "border-color: transparent;",
             "transition-duration: 0;",
-            ...this._border(panel, prefs).map(line => line.replace(/rgba\([^)]*\)/g, "transparent"))
+            ...this._shellBorder(panel, prefs)
         ].filter(line => !!line).join("\n");
+    }
+
+    // Cinnamon 6.6 places the zones inside the border, but its window list always
+    // asks for the whole panel thickness: a border across the panel moved every
+    // icon off centre and out of the panel. Only the ends make room for it.
+    private _shellBorder(panel: Gjs.Panel, prefs: AP.PanelProfileValues): string[] {
+        if (!prefs.borderEnabled)
+            return [];
+        const ends = prefs.borderSides === "inner" ? [] :
+            panel.panelPosition === Panel.PanelLoc.left || panel.panelPosition === Panel.PanelLoc.right ? ["top", "bottom"] : ["left", "right"];
+        const width = Math.round(clamp(prefs.borderWidth, 1, 1, 4));
+        return ["border: 0px solid transparent;", ...ends.map(side => `border-${side}: ${width}px solid transparent;`)];
     }
 
     private _nativePanelClips(panel: Gjs.Panel): boolean {
@@ -943,7 +997,8 @@ class StyleEngine implements AP.StyleEngineInstance {
             }
         }
         for (const [actor, record] of this._itemBackgrounds) {
-            if (record.panelId === state.panelId && !reachable.has(actor))
+            // A window button may only be away; _syncWindowIndicators() decides.
+            if (record.panelId === state.panelId && !reachable.has(actor) && !this._windowIndicators.has(actor))
                 this._removeItemBackground(actor);
         }
         for (const [actor, record] of this._panelAppletStyles.entries()) {
@@ -1431,7 +1486,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         if (panel.side === side) return;
         panel.side = side;
         for (const drawing of this._itemBackgrounds.values()) {
-            if (drawing.panelId !== panelId) continue;
+            if (drawing.panelId !== panelId || !this._windowItemAlive(drawing.actor)) continue;
             drawing.side = side;
             drawing.clip = null;
             this._followItemBackground(drawing);
@@ -1612,10 +1667,10 @@ class StyleEngine implements AP.StyleEngineInstance {
     private _clipItemBackground(record: ItemBackgroundRecord, translatedFrame?: AP.RectVector): void {
         const panel = this._backgroundPanels.get(record.panelId);
         const background = record.background;
-        if (!panel || !background) return;
+        if (!panel || !background || record.panelId === this._unfinishedPanelId) return;
         const frame = translatedFrame ?? this._panelLocalFrame(panel.actor, background);
         if (!frame) return;
-        if (!record.clip || record.clip.radius !== panel.radius || frame.some((v, i) => v !== record.clip!.frame[i])) {
+        if (!record.clip || record.clip.radius !== panel.radius || frame.some((v, i) => Math.abs(v - record.clip!.frame[i]) > 1e-6)) {
             const rect = itemBackgroundRect(record.canvas.width, record.canvas.height, record.radius * (Number(global.ui_scale) || 1), undefined, undefined, record.side || undefined);
             const [x, y, width, height] = frame;
             const radius = Math.max(0, Math.min(panel.radius, width / 2, height / 2));
@@ -1728,14 +1783,23 @@ class StyleEngine implements AP.StyleEngineInstance {
         try {
             const node = (record.actor as Gjs.StActor).get_theme_node();
             const stage = record.actor.get_stage?.();
-            // Probe the native CSS without restyling the live applet's child tree.
-            const native = stage && St.ThemeNode ? St.ThemeNode.new(St.ThemeContext.get_for_stage(stage),
-                node.get_parent(), node.get_theme(), node.get_element_type(), node.get_element_id(),
-                node.get_element_classes().join(" "), node.get_pseudo_classes().join(" "), nativeStyle,
-                (record.actor as Gjs.StActor).get_important()) : node;
-            const color = native.get_background_color();
-            record.color = { red: color.red, green: color.green, blue: color.blue };
-            record.opacity = color.alpha / 255 * 100;
+            const important = !!(record.actor as Gjs.StActor).get_important?.();
+            // St gives one node to all buttons with the same classes and state, and a new one after a theme change.
+            let readings = this._nativeColors.get(node);
+            if (!readings) this._nativeColors.set(node, readings = new Map());
+            const key = `${important}:${nativeStyle}`;
+            let reading = readings.get(key);
+            if (!reading) {
+                // Probe the native CSS without restyling the live applet's child tree.
+                const native = stage && St.ThemeNode ? St.ThemeNode.new(St.ThemeContext.get_for_stage(stage),
+                    node.get_parent(), node.get_theme(), node.get_element_type(), node.get_element_id(),
+                    node.get_element_classes().join(" "), node.get_pseudo_classes().join(" "), nativeStyle,
+                    important) : node;
+                const color = native.get_background_color();
+                readings.set(key, reading = { color: { red: color.red, green: color.green, blue: color.blue }, opacity: color.alpha / 255 * 100 });
+            }
+            record.color = reading.color;
+            record.opacity = reading.opacity;
             record.nativeState = nativeState;
         } catch (e) { return false; }
         return previousColor.red !== record.color.red || previousColor.green !== record.color.green ||
@@ -1765,7 +1829,9 @@ class StyleEngine implements AP.StyleEngineInstance {
                 buttonSide: this._applicationBackgroundSide([actor]), offsetX: 0, offsetY: 0 };
             const drawing = record;
             record.draw = canvas.connect("draw", (_canvas: unknown, context: unknown) => {
-                if (this._itemBackgrounds.get(actor) !== drawing || drawing.background !== background || !this._windowItemAlive(actor)) return false;
+                if (this._itemBackgrounds.get(actor) !== drawing || drawing.background !== background) return false;
+                drawing.unpainted = drawing.panelId === this._unfinishedPanelId || !this._windowItemAlive(actor);
+                if (drawing.unpainted) return false;
                 const cr = context as Gjs.CairoContext;
                 cr.setOperator(imports.cairo.Operator.CLEAR);
                 cr.paint();
@@ -2209,6 +2275,34 @@ class StyleEngine implements AP.StyleEngineInstance {
         return record;
     }
 
+    // The grouped window list keeps the buttons of every workspace and only takes their list off the stage.
+    private _windowItemAway(actor: Gjs.Actor): boolean {
+        try {
+            const list = this._windowItemClosing(actor) ? null : actor.get_parent?.();
+            return !!list && this._actorAlive(list) && !!list.get_stage && !list.get_stage();
+        } catch (e) { return false; }
+    }
+
+    private _setWindowIndicatorAside(record: WindowIndicatorRecord): void {
+        if (record.away) return;
+        record.away = true;
+        if (record.styleSourceId) Mainloop.source_remove(record.styleSourceId);
+        record.styleSourceId = 0;
+        record.hovered = false;
+        record.sawNativeHover = false;
+        this._resetWindowIcon(record);
+        this._animationResets.add(record.panelId);
+    }
+
+    private _resetWindowIcon(record: WindowIndicatorRecord): void {
+        if (!record.animatedIconBox) return;
+        const box = this._windowIconBox(record.actor);
+        try {
+            if (box === record.animatedIconBox)
+                this._setIconTranslation(record, 0, 0, 0, box);
+        } catch (e) { }
+    }
+
     private _restoreWindowIndicator(record: WindowIndicatorRecord): void {
         if (this._windowIndicators.get(record.actor) !== record) return;
         if (record.styleSourceId) Mainloop.source_remove(record.styleSourceId);
@@ -2228,13 +2322,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         record.sawNativeHover = false;
         if (alive) {
             // Restore this icon once; surviving hover neighbours reconcile after the batch.
-            if (record.animatedIconBox) {
-                const box = this._windowIconBox(record.actor);
-                try {
-                    if (box === record.animatedIconBox)
-                        this._setIconTranslation(record, 0, 0, 0, box);
-                } catch (e) { }
-            }
+            this._resetWindowIcon(record);
             this._animationResets.add(record.panelId);
             for (const marker of record.markers) {
                 try { marker.destroy(); } catch (e) { }
@@ -2281,17 +2369,21 @@ class StyleEngine implements AP.StyleEngineInstance {
                 record.prefs.appIconHoverAnimationTravel !== prefs.appIconHoverAnimationTravel;
             record.prefs = prefs;
             record.position = position;
-            this._layoutWindowIndicator(record, allocationOnly ? "focus" : undefined);
+            // A button that comes back may have missed any change.
+            const returned = record.away;
+            record.away = false;
+            this._layoutWindowIndicator(record, allocationOnly && !returned ? "focus" : undefined);
             if (hoverEffectChanged)
                 this._animationResets.add(state.panelId);
         }
         for (const record of Array.from(this._windowIndicators.values())) {
-            if (record.panelId === state.panelId && !current.has(record.actor))
-                this._restoreWindowIndicator(record);
+            if (record.panelId !== state.panelId || current.has(record.actor)) continue;
+            if (this._windowItemAway(record.actor)) this._setWindowIndicatorAside(record);
+            else this._restoreWindowIndicator(record);
         }
         if (allocationOnly) this._refreshApplicationBackgroundSide(state.panelId);
         if (this._animationResets.delete(state.panelId)) {
-            const records = Array.from(this._windowIndicators.values()).filter(record => record.panelId === state.panelId);
+            const records = Array.from(this._windowIndicators.values()).filter(record => record.panelId === state.panelId && !record.away);
             const hovered = records.find(record => record.hovered);
             const target = hovered || records[0];
             if (target) this._animateWindowIcons(target, !!hovered);
