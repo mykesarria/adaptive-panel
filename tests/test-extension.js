@@ -4937,7 +4937,7 @@ test('a border on a Cinnamon 6.6 panel is painted around the icons without pushi
     // The native window list asks for the whole panel thickness, so a border that
     // narrowed the zones moved every icon down by its width and out of the panel.
     for(const [position,ends] of [[0,['left','right']],[1,['left','right']],[2,['top','bottom']],[3,['top','bottom']]]){
-        const e=environment();e.panel.panelPosition=position;layeredPanel(e);e.ext.enable();
+        const e=environment(),{zones}=borderPanel68(e,position);layeredPanel(e);e.ext.enable();
         const reserved=()=>{
             const width={top:0,bottom:0,left:0,right:0};
             for(const [,side,value] of e.actor.style.matchAll(/border(?:-(top|bottom|left|right))?: (\d+)px solid transparent;/g))
@@ -4947,6 +4947,7 @@ test('a border on a Cinnamon 6.6 panel is painted around the icons without pushi
         setPanelPrefs(e,{borderEnabled:true,borderWidth:4,borderColor:'rgb(1,2,3)',borderOpacity:50,borderSides:'all'});
         assert.deepEqual(reserved().sort(),[...ends].sort(),`position ${position}: only the ends`);
         assert.ok(panelLayer(e).style.includes('border: 4px solid rgba(1, 2, 3, 0.500);'),'the layer paints all four sides');
+        assert.ok(zones.every(zone=>zone.changes===0),'the zones need no help here');
         setPanelPrefs(e,{borderSides:'inner'});
         assert.deepEqual(reserved(),[],`position ${position}: the inner side only paints`);
         assert.match(e.actor.style,/border: 0px solid transparent;/,'and a theme border cannot narrow the zones either');
@@ -4955,6 +4956,81 @@ test('a border on a Cinnamon 6.6 panel is painted around the icons without pushi
         assert.doesNotMatch(e.actor.style,/border(-\w+)?: \d+px/,'without a border the theme keeps its own');
         e.ext.disable();assert.equal(e.actor.style,'');assert.equal(e.errors.length,0);
     }
+});
+
+// Cinnamon 6.8 panel: a St.Widget whose allocate places the zones inside its CSS border and padding.
+// As in Clutter, a constraint edits the box the parent hands to the actor.
+function borderPanel68(e,position,padding=[0,0],kept=null){
+    e.imports.gi.Clutter.Constraint=class{constructor(...args){this._init(...args);}_init(){}};
+    const vertical=position>1;e.panel.panelPosition=position;
+    e.actor.width=vertical?40:1920;e.actor.height=vertical?1080:40;
+    const zones=kept||['_leftBox','_centerBox','_rightBox'].map(name=>{
+        const zone=e.panel[name]=new Actor();zone.constraints=[];zone.changes=0;
+        zone.add_constraint=c=>{zone.constraints.push(c);zone.changes++;};
+        zone.remove_constraint=c=>{zone.constraints.splice(zone.constraints.indexOf(c),1);zone.changes++;};
+        e.actor.add_child(zone);return zone;
+    });
+    const node=e.actor.get_theme_node.bind(e.actor);
+    e.actor.get_theme_node=()=>Object.assign(node(),{get_border_width:side=>Object.values(border())[side]});
+    const border=()=>{
+        const width={top:0,bottom:0,left:0,right:0};
+        for(const [,side,value] of e.actor.style.matchAll(/border(?:-(top|bottom|left|right))?: (\d+)px solid/g))
+            for(const name of side?[side]:Object.keys(width))width[name]=Number(value);
+        return width;
+    };
+    // [start, thickness] of each zone across the panel, then its start along the panel.
+    const places=()=>zones.map(zone=>{
+        const b=border(),box=vertical
+            ?{x1:b.left+padding[0],x2:40-b.right-padding[1],y1:b.top,y2:1080-b.bottom}
+            :{x1:b.left,x2:1920-b.right,y1:b.top+padding[0],y2:40-b.bottom-padding[1]};
+        zone.constraints.forEach(c=>c.vfunc_update_allocation(zone,box));
+        return vertical?[box.x1,box.x2-box.x1,box.y1]:[box.y1,box.y2-box.y1,box.x1];
+    });
+    return {zones,places};
+}
+
+test('a border on a Cinnamon 6.8 panel leaves the whole thickness to the icons',()=>{
+    // The zones were narrowed by the border while the window list kept asking for
+    // the whole thickness, so the icons moved off centre by up to its width.
+    for(const position of [0,1,2,3])for(const padding of [[0,0],[3,1]]){
+        const e=environment(),{zones,places}=borderPanel68(e,position,padding);e.ext.enable();
+        const across=[padding[0],40-padding[0]-padding[1]],label=`position ${position} padding ${padding}`;
+        assert.deepEqual(places(),zones.map(()=>[...across,0]),`${label}: native`);
+        assert.ok(zones.every(zone=>zone.changes===0),`${label}: without a border the zones are not touched`);
+        for(const sides of ['all','inner'])for(const width of [1,4]){
+            setPanelPrefs(e,{borderEnabled:true,borderWidth:width,borderSides:sides});
+            assert.equal(panelLayer(e),null);
+            assert.match(e.actor.style,new RegExp(`: ${width}px solid rgba`),'the panel paints the border');
+            assert.deepEqual(places(),zones.map(()=>[...across,sides==='all'?width:0]),`${label}: ${sides} ${width}`);
+        }
+        const changes=zones.map(zone=>zone.changes);
+        e.ext._syncAllPanels(true);
+        assert.deepEqual(zones.map(zone=>zone.changes),changes,`${label}: a pass without news does not relayout the zones`);
+        setPanelPrefs(e,{borderEnabled:false});
+        assert.ok(zones.every(zone=>zone.constraints.length===0),`${label}: switching the border off gives the zones back`);
+        setPanelPrefs(e,{borderEnabled:true});
+        assert.ok(zones.every(zone=>zone.constraints.length>0));
+        e.ext.disable();
+        assert.ok(zones.every(zone=>zone.constraints.length===0),`${label}: disable gives the zones back`);
+        assert.equal(e.actor.style,'');assert.equal(e.errors.length,0);
+    }
+});
+
+test('the zones of a bordered Cinnamon 6.8 panel follow a new position, new zones and a new theme',()=>{
+    const e=environment(),first=borderPanel68(e,1);e.ext.enable();
+    setPanelPrefs(e,{borderEnabled:true,borderWidth:4,borderSides:'all'});
+    assert.deepEqual(first.places()[0],[0,40,4]);
+    const moved=borderPanel68(e,3,[0,0],first.zones);e.ext._syncAllPanels(true);
+    assert.deepEqual(moved.places(),first.zones.map(()=>[0,40,4]),'the same zones in a vertical panel');
+    const second=borderPanel68(e,3,[2,2]);e.ext._syncAllPanels(true);
+    assert.ok(first.zones.every(zone=>zone.constraints.length===0),'the replaced zones are released');
+    assert.deepEqual(second.places(),second.zones.map(()=>[2,36,4]),'and the new ones are placed');
+    e.ext._styleEngine.refreshNativeTheme(e.panel,state(e));
+    assert.ok(second.zones.every(zone=>zone.constraints.length===0),'a new theme is read from a clean panel');
+    e.ext._syncAllPanels(true);
+    assert.deepEqual(second.places(),second.zones.map(()=>[2,36,4]),'and the zones are placed again');
+    let touched=0;second.zones[1].disposed=true;second.zones[1].remove_constraint=()=>{touched++;};
+    e.ext.disable();assert.equal(touched,0,'a destroyed zone is not touched');assert.equal(e.errors.length,0);
 });
 
 test('without the Cinnamon 6.6 allocate signal the panel actor is styled directly',()=>{

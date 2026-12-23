@@ -81,6 +81,8 @@ declare namespace Gjs {
         get_effect(name: string): Effect | null;
         add_effect_with_name(name: string, effect: Effect): void;
         remove_effect(effect: Effect): void;
+        add_constraint?(constraint: Constraint): void;
+        remove_constraint?(constraint: Constraint): void;
     }
     interface StActor extends Actor {
         get_style(): string | null;
@@ -91,6 +93,7 @@ declare namespace Gjs {
     interface ThemeNode {
         get_background_color(): Color;
         get_background_gradient?(): [number, Color, Color];
+        get_border_width(side: number): number;
         get_parent(): ThemeNode | null;
         get_theme(): unknown;
         get_element_type(): unknown;
@@ -323,6 +326,10 @@ declare namespace Gjs {
         vfunc_paint(...args: unknown[]): unknown;
         vfunc_paint_target(...args: unknown[]): void;
     }
+    class Constraint {
+        _init(...args: unknown[]): void;
+        vfunc_update_allocation?(actor: Actor, box: ActorBox): void;
+    }
     interface GObject {
         signal_lookup?(name: string, type: unknown): number;
         // CJS calls _init when constructing a registered GObject subclass.
@@ -330,6 +337,9 @@ declare namespace Gjs {
         registerClass<C extends { prototype: GLSLEffect & { _init(onFailure: (message: string) => void): void } }>(
             metadata: { GTypeName: string }, klass: C
         ): new (onFailure: (message: string) => void) => C['prototype'];
+        registerClass<C extends { prototype: Constraint & { _init(panel: Panel): void } }>(
+            metadata: { GTypeName: string }, klass: C
+        ): new (panel: Panel) => C['prototype'];
     }
     interface Global {
         display: Display;
@@ -422,6 +432,7 @@ declare namespace Gjs {
                 Canvas?: new () => Canvas;
                 Color: { from_string(value: string): [boolean, Color | null] };
                 ActorBox: (new () => ActorBox) & { new?(x1: number, y1: number, x2: number, y2: number): ActorBox };
+                Constraint?: typeof Constraint;
                 EffectPaintFlags?: { ACTOR_DIRTY: number };
                 FeatureFlags?: { SHADERS_GLSL: number };
                 feature_available?(feature: number): boolean;

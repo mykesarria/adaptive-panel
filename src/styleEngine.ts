@@ -5,6 +5,7 @@ const Gtk = imports.gi.Gtk;
 const Panel = imports.ui.panel;
 const GObject = imports.gi.GObject;
 const Mainloop = imports.mainloop;
+const GLib = imports.gi.GLib;
 
 const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
 const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
@@ -167,6 +168,37 @@ interface PanelLayerRecord {
     signals: { obj: Gjs.Actor; id: number }[];
 }
 
+interface ZoneSpanRecord {
+    actor: Gjs.Actor;
+    constraint: Gjs.Constraint;
+}
+
+// Gives a panel zone the thickness that the panel's border took from it. The
+// width is read from the panel at the moment the panel uses it to place the zone.
+let ZoneSpanClass: (new (panel: Gjs.Panel) => Gjs.Constraint) | null = null;
+function getZoneSpanClass(): new (panel: Gjs.Panel) => Gjs.Constraint {
+    // Same rule as the mask: a reloaded module cannot reuse a GType name.
+    return ZoneSpanClass ??= GObject.registerClass({ GTypeName: `AdaptivePanelZoneSpan_${Math.floor(GLib.get_monotonic_time())}` },
+        class ZoneSpan extends Clutter.Constraint! {
+            declare _panel: Gjs.Panel;
+            _init(panel: Gjs.Panel): void {
+                super._init();
+                this._panel = panel;
+            }
+            vfunc_update_allocation(_actor: Gjs.Actor, box: Gjs.ActorBox): void {
+                const node = this._panel.actor!.get_theme_node();
+                const position = this._panel.panelPosition;
+                if (position === Panel.PanelLoc.left || position === Panel.PanelLoc.right) {
+                    box.x1 -= node.get_border_width(St.Side.LEFT);
+                    box.x2 += node.get_border_width(St.Side.RIGHT);
+                } else {
+                    box.y1 -= node.get_border_width(St.Side.TOP);
+                    box.y2 += node.get_border_width(St.Side.BOTTOM);
+                }
+            }
+        });
+}
+
 // St rejects a null inline style and logs a critical for an empty one.
 const NO_INLINE_STYLE = " ";
 const PANEL_LAYER_NAME = "adaptive-panel-background";
@@ -194,6 +226,7 @@ class StyleEngine implements AP.StyleEngineInstance {
     // makes St rebuild the theme node of every applet below it (~10-25 ms on a
     // full panel); the same write on this layer costs a fraction of a ms.
     private _panelLayers = new Map<string, PanelLayerRecord>();
+    private _zoneSpans = new Map<string, ZoneSpanRecord[]>();
     private _iconColors = new Map<string, Gjs.Rgb | null>();
     private _animationResets = new Set<string>();
     private _nativeColors = new WeakMap<Gjs.ThemeNode, Map<string, { color: Gjs.Rgb; opacity: number }>>();
@@ -276,6 +309,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         this.restoreDecorations(panel, state);
         this._restoreWindowIndicators(state.panelId);
         this._removePanelLayer(state.panelId);
+        this._releaseZoneSpan(state.panelId);
         try { actor.set_style(state.originalStyle); } catch (e) { }
         state.themeColor = this.readThemeColor(actor);
         state.lastStyle = null;
@@ -372,6 +406,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         this.restoreDecorations(panel, state);
         this._restoreWindowIndicators(state.panelId);
         this._removePanelLayer(state.panelId);
+        this._releaseZoneSpan(state.panelId);
         try { actor.set_style(state.originalStyle); } catch (e) { }
         state.lastStyle = null;
         state.lastOpacity = null;
@@ -387,6 +422,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         this._restoreWindowIndicators(state.panelId);
         this._forgetPanelAppletStyles(state.panelId);
         this._removePanelLayer(state.panelId);
+        this._releaseZoneSpan(state.panelId);
         state.edgeActorStyles.clear();
         state.cornerActorOpacities.clear();
     }
@@ -438,8 +474,8 @@ class StyleEngine implements AP.StyleEngineInstance {
     /**
      * Panel border drawn by St itself. Cinnamon 6.6 and 6.8.5+ allocate the
      * panel zones inside the border, so it takes its width from the applets
-     * (fit-to-content adds it back to the length; see _shellBorder for the
-     * thickness on 6.6). The "inner" side is the one facing the rest of the screen.
+     * (fit-to-content adds it back to the length; see _shellBorder and
+     * _syncZoneSpan for the thickness). The "inner" side is the one facing the rest of the screen.
      */
     private _border(panel: Gjs.Panel, prefs: AP.PanelProfileValues): string[] {
         if (!prefs.borderEnabled)
@@ -520,6 +556,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         try { current = actor.get_style ? actor.get_style() : null; } catch (e) { current = null; }
 
         const layer = this._panelLayer(state);
+        this._syncZoneSpan(panel, state, prefs.borderEnabled && !layer);
         if (layer) {
             this._applyLayeredStyle(panel, state, prefs, opacity, force, actor, layer, style, current);
             return;
@@ -617,6 +654,39 @@ class StyleEngine implements AP.StyleEngineInstance {
             panel.panelPosition === Panel.PanelLoc.left || panel.panelPosition === Panel.PanelLoc.right ? ["top", "bottom"] : ["left", "right"];
         const width = Math.round(clamp(prefs.borderWidth, 1, 1, 4));
         return ["border: 0px solid transparent;", ...ends.map(side => `border-${side}: ${width}px solid transparent;`)];
+    }
+
+    // Without the layer (Cinnamon 6.8) the panel paints its own border and places
+    // the zones inside it, with the same effect on the icons: let the zones
+    // reach under the border across the panel.
+    private _syncZoneSpan(panel: Gjs.Panel, state: AP.PanelState, wanted: boolean): void {
+        const { start, center, end } = CinnamonAdapter.getPanelZones(panel);
+        const actors = !wanted || !Clutter.Constraint ? [] : [start, center, end].filter((zone): zone is Gjs.Actor =>
+            !!zone && this._actorAlive(zone) && typeof zone.add_constraint === "function");
+        const current = this._zoneSpans.get(state.panelId) ?? [];
+        if (current.length === actors.length && current.every((zone, index) => zone.actor === actors[index]))
+            return;
+        this._releaseZoneSpan(state.panelId);
+        const spans: ZoneSpanRecord[] = [];
+        this._zoneSpans.set(state.panelId, spans);
+        try {
+            const ZoneSpan = getZoneSpanClass();
+            for (const actor of actors) {
+                const constraint = new ZoneSpan(panel);
+                spans.push({ actor, constraint });
+                actor.add_constraint!(constraint);
+            }
+        } catch (e) {
+            this._releaseZoneSpan(state.panelId);
+            this._options.onError(`panel border: ${String(e)}`);
+        }
+    }
+
+    private _releaseZoneSpan(panelId: string): void {
+        const spans = this._zoneSpans.get(panelId) ?? [];
+        this._zoneSpans.delete(panelId);
+        for (const { actor, constraint } of spans)
+            try { if (this._actorAlive(actor)) actor.remove_constraint?.(constraint); } catch (e) { }
     }
 
     private _nativePanelClips(panel: Gjs.Panel): boolean {

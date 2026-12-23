@@ -34,6 +34,7 @@ A regra do projeto era só declarar o Wayland estável depois do Cinnamon. Isso 
 | AUD-20 | No Cinnamon 6.6, a borda do painel empurrava os ícones para fora do centro pela largura dela. | A borda é pintada em volta dos ícones; só as pontas do painel reservam espaço |
 | AUD-21 | O instalador e o `diagnose.sh` importavam módulos Python da pasta de onde eram chamados. Um `json.py` em Downloads seria executado. Vale também para os pacotes até a 3.6.0. | Python em modo isolado (`-I`) |
 | AUD-22 | Janelas arredondadas escondidas atrás de uma maximizada ou em tela cheia continuavam sendo desenhadas. Seis delas derrubavam um vídeo em tela cheia de 60 para 35 quadros por segundo. | Janela escondida fica sem o efeito, que volta assim que ela aparece, no máximo duas por quadro |
+| AUD-23 | No Cinnamon 6.8, a borda deslocava os ícones em até 4 px nas espessuras que eles ocupam por inteiro (24, 32 e 48 px, por exemplo). A correção do AUD-20 usa uma camada que só existe no 6.6. | As zonas do painel recebem de volta a espessura que a borda tirou, por uma restrição do Clutter ligada só enquanto há borda |
 
 Cada correção tem um teste que falhou antes dela.
 
@@ -217,14 +218,25 @@ Temas, texto maior, pixels fora dos cantos em aplicativos reais e programa 3D em
 
 **Memória:** depois de 15 recargas da extensão e 50 janelas com cantos, o Cinnamon ficou em 253 MB, contra 252 MB no início.
 
+## Borda do painel no Cinnamon 6.8 (AUD-23)
+
+Medido depois da bateria, no mesmo notebook, em Wayland. Bordas de 1, 2 e 4 px em todos os lados e de 4 px só no lado interno:
+
+| Painel | Antes | Depois |
+|---|---|---|
+| Embaixo, 24, 40 e 48 px | Deslocado nos 12 casos, até 4 px | Igual a sem borda nos 12 |
+| À esquerda, 40 px | Não medido | Igual a sem borda nos 4 |
+| Dock flutuante ajustado ao conteúdo, 32 e 48 px | Não medido | Igual a sem borda nos 8 |
+
+O mesmo caminho foi conferido em escala 2× e à direita num Cinnamon 6.6.9 isolado, com a camada do 6.6 desligada. O custo é de 0,04 ms cada vez que o painel se reorganiza, e só com a borda ligada. Desligar a extensão devolve as zonas ao Cinnamon.
+
 ## Limites conhecidos
 
-- **Borda do painel no Cinnamon 6.8:** desloca os ícones pela largura dela, até 4 px, quando eles ocupam toda a espessura (24, 32 e 48 px, por exemplo). Na espessura padrão de 40 px com a borda padrão de 1 px não há deslocamento. O painel nativo com uma borda faz igual. A correção do AUD-20 usa uma camada que só existe no 6.6.
+- **Realce sobre a borda:** o fundo do botão da janela ativa, ou do ícone sob o mouse, ocupa toda a espessura do painel e cobre a borda naquele trecho. Vale para o 6.6 e o 6.8.
 - **Registro de espessura danificado à mão:** as espessuras personalizadas deixam de ser aplicadas; o painel fica na espessura nativa e o arquivo não é alterado.
 
 - Janela aberta com o Overview aberto só ganha o indicador quando ele fecha. A versão anterior fazia igual.
 - Com margem interna do dock abaixo de 8 px, ele ainda pode crescer 8 px a mais por um instante ao abrir uma janela.
-- No Cinnamon 6.6, o destaque de um ícone sob o mouse cobre a borda do painel.
 - O Muffin não informa se uma janela é translúcida. Terminais nunca contam como janela que esconde as outras. Atrás de outro programa translúcido maximizado, as janelas ficam com cantos retos.
 - No alternador de janelas (Alt+Tab), a miniatura de uma janela escondida aparece com cantos retos.
 
