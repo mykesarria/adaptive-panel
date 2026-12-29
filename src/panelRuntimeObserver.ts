@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const Mainloop = imports.mainloop;
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
 
 const ADAPTIVE_GEOMETRY_SETTLE_DELAY_MS = 120;
 const AUTOHIDE_SETTLE_DELAY_MS = 260;
@@ -480,5 +480,3 @@ class PanelRuntimeObserver implements AP.PanelRuntimeObserverInstance {
 }
 
 var api = { PanelRuntimeObserver };
-if (typeof module !== "undefined")
-    module.exports = api;

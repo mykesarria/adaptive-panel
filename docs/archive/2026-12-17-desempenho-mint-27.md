@@ -7,7 +7,7 @@ Máquina: Positivo A2100 com Intel Core i3-7100U (2 núcleos / 4 threads,
 2,4 GHz, governador `powersave`), 4 GB de RAM, Intel HD 620, tela 1366×768.
 É uma boa representante do público do Linux Mint em PCs fracos.
 
-A auditoria anterior ([PHASE-PERFORMANCE-AUDIT](PHASE-PERFORMANCE-AUDIT.md),
+A auditoria anterior ([2026-10-30-desempenho](2026-10-30-desempenho.md),
 Cinnamon 6.6.9/X11 num i5-1335U) já tinha visto um custo residual alto ao mover
 janelas, sem chegar à causa. Esta fase achou a causa e corrigiu.
 

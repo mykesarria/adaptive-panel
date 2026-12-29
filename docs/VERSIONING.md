@@ -30,7 +30,7 @@ A published version is immutable. Changing any distributed byte requires a new v
 
 ## Automated release gate
 
-`python3 tools/release_check.py source` validates the source tree before build. It checks exact version agreement across package metadata, lockfile, Cinnamon metadata, installer, changelog and publication roadmap, plus the previous baseline stored in `BUILD.json` generation metadata.
+`python3 tools/release_check.py source` validates the source tree before build. It checks exact version agreement across package metadata, lockfile, Cinnamon metadata, installer, changelog, documentation and publication roadmap, plus the previous baseline stored in `BUILD.json` generation metadata.
 
 `python3 tools/release_check.py artifacts` validates generated artifact names, embedded versions and SHA-256 manifests.
 

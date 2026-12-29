@@ -2,7 +2,7 @@
 
 **16 de dezembro de 2026 · Linux Mint 27 Beta · Cinnamon 6.8.7 · Muffin 6.8.9 · Python 3.14.4 · kernel 7.0 · sessão Wayland real**
 
-Esta rodada repete a validação do Mint 27 em um notebook real. A máquina é um Positivo com i3-7100U e Intel HD 620, tela de 1366×768, um painel inferior e a Modern Overview instalada. A [auditoria anterior](AUDITORIA-MINT-27.md) usou o Cinnamon 6.8.4 em VM. Desde então saíram o 6.8.5, o 6.8.6 e o 6.8.7. A sessão X11 ficou fora desta rodada por decisão do projeto.
+Esta rodada repete a validação do Mint 27 em um notebook real. A máquina é um Positivo com i3-7100U e Intel HD 620, tela de 1366×768, um painel inferior e a Modern Overview instalada. A [auditoria anterior](2026-12-02-mint-27.md) usou o Cinnamon 6.8.4 em VM. Desde então saíram o 6.8.5, o 6.8.6 e o 6.8.7. A sessão X11 ficou fora desta rodada por decisão do projeto.
 
 O Adaptive Panel passou em todas as verificações no Wayland. Foi encontrado **um bug funcional na extensão**, já corrigido. Foram encontrados também **três problemas na Modern Overview**, extensão que convive com o Adaptive Panel na mesma sessão. Um deles travava a sessão inteira.
 
@@ -21,7 +21,7 @@ Os três problemas da Modern Overview foram corrigidos **no projeto dela**, em `
 
 ### W687-01 · A borda reduz o espaço do ajuste ao conteúdo
 
-A partir do 6.8.5, o `Panel.vfunc_allocate` posiciona as zonas de applets dentro da área interna do tema, descontando borda e padding ([linuxmint/cinnamon@d12a43f](https://github.com/linuxmint/cinnamon/commit/d12a43f)). O 6.6 já fazia isso pelo `GenericContainer`, e é a origem do GER-02 da [auditoria geral](AUDITORIA-GERAL-2026-12-12.md). O 6.8.4 era a exceção.
+A partir do 6.8.5, o `Panel.vfunc_allocate` posiciona as zonas de applets dentro da área interna do tema, descontando borda e padding ([linuxmint/cinnamon@d12a43f](https://github.com/linuxmint/cinnamon/commit/d12a43f)). O 6.6 já fazia isso pelo `GenericContainer`, e é a origem do GER-02 da [auditoria geral](2026-12-12-geral.md). O 6.8.4 era a exceção.
 
 O problema estava em `_calculateContentLength`, que somava as zonas e o espaçamento mas ignorava a borda. Com espaçamento menor que a borda, a soma passava do espaço disponível. A sobrescrita de `_calculateBoxes` então devolvia o cálculo ao Cinnamon, que comprimia as zonas.
 

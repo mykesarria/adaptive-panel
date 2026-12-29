@@ -5,6 +5,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const ts = require('typescript');
+const asModule = require('./as-module.cjs');
 
 const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'resources/settingsPage.py'), 'utf8');
@@ -12,9 +13,9 @@ const compat = fs.readFileSync(path.join(root, 'resources/xappSettingsCompat.py'
 const schema = JSON.parse(fs.readFileSync(path.join(root, 'resources/settings-schema.json'), 'utf8'));
 
 const policyModule = {exports: {}};
-vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, 'src/panelSyncCoordinator.ts'), 'utf8'), {
+vm.runInNewContext(asModule(ts.transpileModule(fs.readFileSync(path.join(root, 'src/panelSyncCoordinator.ts'), 'utf8'), {
     compilerOptions: {target: ts.ScriptTarget.ES2020}
-}).outputText, {module: policyModule, imports:{ui:{}}, require: () => ({})});
+}).outputText), {module: policyModule, imports:{ui:{}}, require: () => ({})});
 const policy = new policyModule.exports.PanelSyncCoordinator({isOverviewActive: () => false});
 for (const window of [{maximized: true, fullscreen: false}, {maximized: false, fullscreen: true}]) {
     const result = policy._resolveAdaptivePanel(window, {edgeOffsetEnabled: true, adaptiveAttachEnabled: true, adaptiveFullPanelEnabled: false});

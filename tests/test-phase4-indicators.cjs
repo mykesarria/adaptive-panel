@@ -5,13 +5,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const asModule = require('./as-module.cjs');
 const project = path.join(__dirname, '..');
 
 function load(name, globals = {}) {
     const filename = name === 'styleEngine' && process.env.AP_PHASE4_STYLE_SOURCE || path.join(project, 'src', name + '.ts');
     const module = {exports: {}};
     const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {compilerOptions: {target: ts.ScriptTarget.ES2020}}).outputText;
-    vm.runInNewContext(code, {module, ...globals}, {filename});
+    vm.runInNewContext(asModule(code), {module, ...globals}, {filename});
     return module.exports;
 }
 

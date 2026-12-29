@@ -16,8 +16,8 @@ const Meta = imports.gi.Meta;
 const GLib = imports.gi.GLib;
 const Mainloop = imports.mainloop;
 const Main = imports.ui.main;
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const Policy = localModules?.windowPolicy ?? require("./windowPolicy");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const Policy = localModules.windowPolicy.api;
 const EFFECT_NAME = "adaptive-panel-window-corners";
 const PREFIX = "[adaptive-panel@mykesarria]";
 // Time without changes before a hidden window loses its effect: no animation still shows it.
@@ -874,7 +874,7 @@ class WindowRounder implements AP.Rounder {
             this._queue(undefined, NEXT_EFFECTS_MS);
         this._onChanged();
     }
-    getDiagnostics(includeWindows = true): AP.RounderDiagnostics {
+    getDiagnostics(): AP.RounderDiagnostics {
         const reasons: Record<string, number> = {};
         let attached = 0;
         const windows = [];
@@ -882,7 +882,7 @@ class WindowRounder implements AP.Rounder {
             reasons[record.reason] = (reasons[record.reason] || 0) + 1;
             if (record.effect)
                 attached++;
-            if (includeWindows && windows.length < 40) {
+            if (windows.length < 40) {
                 windows.push({
                     ...record.windowInfo, reason: record.reason,
                     effect: record.effect ? record.effect.getPaintDiagnostics() : null
@@ -927,5 +927,3 @@ function createPanelMask(onFailure: (message: string) => void): AP.MaskEffect {
 }
 
 var api = { WindowRounder, createPanelMask, DECLARATIONS, FRAGMENT, rectValues, validRect, matrixValues, localPaintRect } satisfies AP.WindowRounderModule;
-if (typeof module !== "undefined")
-    module.exports = api;

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const asModule = require('./as-module.cjs');
 const root = process.env.AP_EXTENSION_ROOT || path.resolve(__dirname, '../.build');
 
 class SignalObject {
@@ -103,11 +104,11 @@ function environment(stock = false, own = false, shellViews = false, wayland = f
     }
     const module = {exports:{}}, adapter = {exports:{}};
     const shell = {overview:{visible:false},expo:{visible:false},getPanels:()=>[panel]};
-    vm.runInNewContext(fs.readFileSync(path.join(root,'cinnamonAdapter.js'),'utf8'), {
+    vm.runInNewContext(asModule(fs.readFileSync(path.join(root,'cinnamonAdapter.js'),'utf8')), {
         module:adapter,global,imports:{gi:{Cinnamon:{},Clutter:{ModifierType:{BUTTON1_MASK:256,BUTTON2_MASK:512}}},
             ui:{main:shell,dnd:{isDragging:()=>false}}}
     });
-    vm.runInNewContext(fs.readFileSync(path.join(root,'nativeAutohideBridge.js'),'utf8'), {
+    vm.runInNewContext(asModule(fs.readFileSync(path.join(root,'nativeAutohideBridge.js'),'utf8')), {
         module,global,imports:{gi:{Meta:{WindowType:{DESKTOP:4},is_wayland_compositor:()=>wayland}},
             mainloop:{timeout_add(_interval,callback){timers.set(++timerId,callback);return timerId;},
                 source_remove(id){timers.delete(id);}},...(shellViews ? {ui:{main:shell}} : {})},require:()=>adapter.exports

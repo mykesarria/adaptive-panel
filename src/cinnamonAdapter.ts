@@ -705,5 +705,3 @@ var api = {
     isPanelContextMenuOpen,
     getPanelDndDiagnostics
 };
-if (typeof module !== "undefined")
-    module.exports = api;

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const asModule = require('./as-module.cjs');
 
 const root = process.env.AP_EXTENSION_ROOT || path.join(__dirname, '../dist/adaptive-panel@mykesarria');
 const source = fs.readFileSync(path.join(root, 'diagnosticsWriter.js'), 'utf8');
@@ -54,7 +55,7 @@ const imports = {
     }
 };
 const mod = {exports: {}};
-vm.runInNewContext(source, {imports, module: mod, exports: mod.exports}, {filename: 'diagnosticsWriter.js'});
+vm.runInNewContext(asModule(source), {imports, module: mod, exports: mod.exports}, {filename: 'diagnosticsWriter.js'});
 const errors = [];
 const writer = new mod.exports.DiagnosticsWriter('/tmp/adaptive-panel-test-state.json', 400, message => errors.push(message));
 
@@ -99,7 +100,7 @@ console.log('OK diagnostics writer serializes async snapshots, coalesces to late
 
 // Simulate reloading the module while the previous generation still has Gio work.
 const reloaded={exports:{}};
-vm.runInNewContext(source,{imports,module:reloaded,exports:reloaded.exports},{filename:'reloaded-diagnosticsWriter.js'});
+vm.runInNewContext(asModule(source),{imports,module:reloaded,exports:reloaded.exports},{filename:'reloaded-diagnosticsWriter.js'});
 for(const stage of ['write','delete','removed-successor']){
     const filename='/tmp/adaptive-panel-reload-'+stage+'.json';
     const old=new mod.exports.DiagnosticsWriter(filename,400,m=>errors.push(m));

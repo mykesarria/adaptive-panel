@@ -42,14 +42,14 @@ remain measurable and no global FPS gain is claimed. The two-panel wrapper
 needed an independent final enable after a harness GSettings delay/apply error;
 all native settings and preference bytes were subsequently verified restored.
 
-See `audits/PHASE-PERFORMANCE-AUDIT.md` for the final table, evidence, restoration and
+See `2026-10-30-desempenho.md` for the final table, evidence, restoration and
 remaining limits. Private preferences and raw audit evidence stay excluded from
 all release packages. No publication or prolonged soak test is part of this phase.
 
 
 ## User experience and interface audit (2026-10-27–28)
 
-See `audits/PHASE-UX-AUDIT.md`. Three header groups and nine feedback groups now run in
+See `2026-10-28-interface.md`. Three header groups and nine feedback groups now run in
 `test:settings-ui`, alongside the fullscreen wording/runtime-policy check. They
 cover copy-source preservation, safe reset defaults, invalid/read-only states,
 failure feedback, import recognition, export retry and simultaneous pending edits
@@ -103,7 +103,7 @@ checks; `native-final.json` records both intervals explicitly.
 
 ## Additional stability and lifecycle audit (2026-10-26–27)
 
-See `audits/PHASE-LIFECYCLE-AUDIT.md`. Five new suites cover 25 focused groups: retained
+See `2026-10-27-ciclo-de-vida.md`. Five new suites cover 25 focused groups: retained
 callbacks after cancellation/rearm, reentrant content refresh, reused Meta.Window
 registrations, retired Canvas/icon handlers, diagnostic writer generations and
 controller disable/enable. Retained-callback tests are adversarial and do not
@@ -128,7 +128,7 @@ prolonged use remain pending. No release was published.
 
 ## Phase 3 multi-panel, monitor and workspace audit (2026-10-26)
 
-See `audits/PHASE-3-AUDIT.md`. New suites cover profile isolation, absent/returning and
+See `2026-10-26-fase-3-paineis-e-monitores.md`. New suites cover profile isolation, absent/returning and
 reused IDs, editor physical presence and monitor conversion, native theme sampling
 through placement/reuse, transient ancestors across monitors, sticky/workspace
 semantics and secondary reservation cleanup. The geometry guard now tests sibling
@@ -151,7 +151,7 @@ this limitation remains open rather than being hidden by an arbitrary timeout.
 
 ## Phase 4 style, geometry and alignment audit (2026-10-25)
 
-See `audits/PHASE-4-AUDIT.md`. Normal tests now include the focused geometry, indicator
+See `2026-10-25-fase-4-estilo-e-geometria.md`. Normal tests now include the focused geometry, indicator
 ownership and background/animation suites. New runtime regressions preserve
 external panel/edge CSS through profile/theme changes, applet handoff and disable.
 Real isolated St theme nodes verify Cinnamon/Mint-X border/image behavior;
@@ -172,7 +172,7 @@ multi-monitor validation or prolonged FPS/stress run was performed.
 
 ## Phase 2 persistence audit (2026-10-25)
 
-See `audits/PHASE-2-AUDIT.md` for the ownership table and corrections. Focused production
+See `2026-10-25-fase-2-persistencia.md` for the ownership table and corrections. Focused production
 checks cover both SDK and editor stale writes, etag conflicts, callback delivery,
 cache/widget rollback, retry, full-file corruption, inclusive migration bounds,
 per-profile merge/deletion/opaque fields, Python/JavaScript normalization parity,
@@ -1175,7 +1175,7 @@ visibility limitation remains open.
 
 ## Phase 1 compatibility audit (2026-10-25)
 
-See `audits/PHASE-1-AUDIT.md`. Regressions reproduce native menu items without
+See `2026-10-25-fase-1-integracao.md`. Regressions reproduce native menu items without
 `is_destroyed()`, same-menu action removal, own/inherited method restoration,
 external applet CSS, applet transfers, topology reuse, pending Overview rebuilds,
 replacement actor jobs and partial settings bindings. Each finding has a failing

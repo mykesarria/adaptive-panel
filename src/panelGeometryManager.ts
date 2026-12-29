@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
-const GeometryEngine: AP.GeometryEngineModule = localModules?.geometryEngine.api ?? require("./geometryEngine");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
+const GeometryEngine: AP.GeometryEngineModule = localModules.geometryEngine.api;
 
 function clamp(value: unknown, fallback: number, min: number, max: number): number {
     let number = Number(value);
@@ -417,5 +417,3 @@ class PanelGeometryManager implements AP.PanelGeometryManagerInstance {
 }
 
 var api = { PanelGeometryManager };
-if (typeof module !== "undefined")
-    module.exports = api;

@@ -16,9 +16,11 @@ function stripSpdx(text) {
 }
 // WindowRounder deliberately dropped the retired global.screen fallback in 2.13.13,
 // so its behavior is covered by runtime tests instead of byte parity.
+// The export statement differs: Cinnamon 6.8 deprecates module.exports.
+const withoutExports = text => text.replace(/\n(?:\/\/ CommonJS is supplied[^\n]*\n)?(?:if \(typeof module !== "undefined"\)\n {4}module\.exports|var api) = ([^\n]*;)\n$/, '\nexports $1\n');
 for (const name of ['windowPolicy.js']) {
-    const current = stripSpdx(fs.readFileSync(path.join(after, name), 'utf8'));
-    const baseline = stripSpdx(fs.readFileSync(path.join(previous, name), 'utf8'));
+    const current = withoutExports(stripSpdx(fs.readFileSync(path.join(after, name), 'utf8')));
+    const baseline = withoutExports(stripSpdx(fs.readFileSync(path.join(previous, name), 'utf8')));
     assert.equal(current, baseline, name);
     console.log(`OK functional byte parity with 2.6.2 (ignoring SPDX): ${name}`);
 }
@@ -105,7 +107,7 @@ console.log('OK settings UX is contextual and XApp SettingsSection internals sta
 const contextMenuSourceEarly = fs.readFileSync(path.join(root, 'src/panelContextMenuIntegration.ts'), 'utf8');
 const compatibilityMenuSource = fs.readFileSync(path.join(root, 'src/cinnamonAdapter.ts'), 'utf8');
 const extensionMenuSource = fs.readFileSync(path.join(root, 'src/extension.ts'), 'utf8');
-for (const token of ['class PanelContextMenuIntegration', '_("Customize panel")', '_("Open Process Manager")', 'PROCESS_COMMANDS = [["superlight", "--page=processes"], ["gnome-system-monitor"]]', 'GLib.find_program_in_path(command[0]', 'Util.spawn(command)', 'Util.spawn(["xlet-settings", "extension", this._options.uuid])', 'selectPanel(panelId)', 'showProcessManager()', 'MENU_POSITION_AFTER_NATIVE_SETTINGS = 1', 'getPanelContextMenuInsertPositionBeforeLast'])
+for (const token of ['class PanelContextMenuIntegration', '_("Customize panel")', '_("Open Process Manager")', 'PROCESS_COMMANDS = ["superlight", "gnome-system-monitor"]', 'GLib.find_program_in_path(command)', 'Util.spawn([command])', 'Util.spawn(["xlet-settings", "extension", this._options.uuid])', 'selectPanel(panelId)', 'showProcessManager()', 'MENU_POSITION_AFTER_NATIVE_SETTINGS = 1', 'getPanelContextMenuInsertPositionBeforeLast'])
     assert.ok(contextMenuSourceEarly.includes(token), `missing panel context-menu token: ${token}`);
 assert.ok(compatibilityMenuSource.includes('getPanelContextMenu'), 'context-menu private lookup must remain in cinnamonAdapter');
 assert.ok(!contextMenuSourceEarly.includes('._context_menu'), 'integration must not access Cinnamon private context menu directly');

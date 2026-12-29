@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const asModule = require('./as-module.cjs');
 const root = process.env.AP_EXTENSION_ROOT || path.resolve(__dirname, '../.build');
 
 class Signals {
@@ -70,7 +71,7 @@ const cache = new Map();
 function load(name) {
     if (cache.has(name)) return cache.get(name);
     const module = {exports:{}};
-    vm.runInNewContext(fs.readFileSync(path.join(root, name+'.js'), 'utf8'), {imports,global:globalObj,module,require:name=>load(name.replace(/^\.\//,''))}, {filename:name+'.js'});
+    vm.runInNewContext(asModule(fs.readFileSync(path.join(root, name+'.js'), 'utf8')), {imports,global:globalObj,module,require:name=>load(name.replace(/^\.\//,''))}, {filename:name+'.js'});
     cache.set(name, module.exports); return module.exports;
 }
 const {SignalRegistry} = load('signalRegistry');

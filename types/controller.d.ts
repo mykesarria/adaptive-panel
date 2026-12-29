@@ -11,6 +11,7 @@ declare namespace AP {
         _init(metadata: Gjs.Metadata): void;
         _initSettings(): void;
         enable(): void;
+        _activate(): void;
         disable(): void;
         _onSettingsChanged(): void;
         _onPanelMenuSettingsChanged(): void;
@@ -49,7 +50,7 @@ declare namespace AP {
         _restoreAllPanels(): void;
         _writeDiagnostics(): void;
         _exportDiagnostics(): void;
-        _buildDiagnosticsJson(detailed?: boolean): string | null;
+        _buildDiagnosticsJson(): string | null;
     }
     interface Controller extends Preferences, ControllerMethods {
 

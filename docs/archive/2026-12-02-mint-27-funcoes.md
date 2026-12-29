@@ -1,6 +1,6 @@
 # Adaptive Panel no Mint 27 — anexo da auditoria
 
-Referência de código da versão 3.5.3 auditada em 2 de dezembro de 2026. Os resultados e a matriz de execução estão no [relatório principal](AUDITORIA-MINT-27.md).
+Referência de código da versão 3.5.3 auditada em 2 de dezembro de 2026. Os resultados e a matriz de execução estão no [relatório principal](2026-12-02-mint-27.md).
 
 O índice cobre **625 rotinas nomeadas** nos 22 módulos TypeScript e nos dois módulos Python entregues com a extensão. Inclui também callbacks inline, rotinas de build e diagnóstico e os blocos de configuração. As faixas cobrem todas as linhas dos arquivos listados, incluindo declarações e código executado fora de funções.
 

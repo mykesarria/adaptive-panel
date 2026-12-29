@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const asModule = require('./as-module.cjs');
 
 function environment() {
     const source = process.env.AP_OBSERVER_SOURCE || path.join(__dirname, '../src/panelRuntimeObserver.ts');
@@ -16,7 +17,7 @@ function environment() {
         source_remove(id) { sources.delete(id); }
     }};
     const module = {exports:{}};
-    vm.runInNewContext(code, {imports,module,require:()=>({restorePanelLayout(){}})});
+    vm.runInNewContext(asModule(code), {imports,module,require:()=>({restorePanelLayout(){}})});
     const observer = new module.exports.PanelRuntimeObserver({
         signals:{disconnectGroup(){}},isEnabled:()=>enabled,panelKey:p=>String(p.panelId),
         queueUpdate:(mask,id)=>updates.push({mask,id}),

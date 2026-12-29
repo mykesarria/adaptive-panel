@@ -16,8 +16,8 @@ msgstr ""
 msgid "Adaptive Panel"
 msgstr "Adaptive Panel"
 
-msgid "Adaptive Cinnamon panels with per-panel profiles, native context-menu shortcuts, XApp-compatible settings and an event-driven runtime."
-msgstr "Paneles adaptativos de Cinnamon con perfiles por panel, accesos directos nativos en el menú contextual, ajustes compatibles con XApp y un entorno de ejecución basado en eventos."
+msgid "Give each Cinnamon panel its own look and size: adaptive transparency, floating docks, rounded corners, window indicators and more."
+msgstr "Dale a cada panel de Cinnamon su propio aspecto y tamaño: transparencia adaptativa, docks flotantes, esquinas redondeadas, indicadores de ventanas y más."
 
 msgid "Opacity"
 msgstr "Opacidad"
@@ -696,3 +696,18 @@ msgstr "Adaptive Panel no pudo leer su configuración"
 
 msgid "Panels keep the native Cinnamon look. The settings file was not changed. Restore a valid copy, then turn the extension off and on."
 msgstr "Los paneles mantienen la apariencia nativa de Cinnamon. El archivo de configuración no se modificó. Restaura una copia válida y luego desactiva y activa la extensión."
+
+msgid "Replace your appearance settings?"
+msgstr "¿Reemplazar tu apariencia personalizada?"
+
+msgid "The preset replaces the appearance you edited on this panel. This cannot be undone."
+msgstr "El preset reemplaza la apariencia que editaste en este panel. Esto no se puede deshacer."
+
+msgid "Replace"
+msgstr "Reemplazar"
+
+msgid "Replace this panel’s settings?"
+msgstr "¿Reemplazar la configuración de este panel?"
+
+msgid "The copied settings replace all the values you edited on this panel. This cannot be undone."
+msgstr "La configuración copiada reemplaza todos los valores que editaste en este panel. Esto no se puede deshacer."

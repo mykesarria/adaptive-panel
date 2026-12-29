@@ -133,7 +133,7 @@ declare namespace AP {
     }
     interface Rounder {
         configure(settings: RounderSettings): void;
-        getDiagnostics(includeWindows?: boolean): RounderDiagnostics;
+        getDiagnostics(): RounderDiagnostics;
         destroy(): void;
     }
     interface WindowPolicyModule {

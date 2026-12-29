@@ -104,5 +104,11 @@ with tempfile.TemporaryDirectory() as folder:
 if (ROOT / '.git').exists():  # the source archive carries only part of the documents
     problems = broken_document_links(ROOT)
     assert not problems, f'{len(problems)} broken links, for example: {problems[:5]}'
+    present = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+                             cwd=ROOT, text=True, capture_output=True, check=True).stdout.split('\0')
+    present = {name for name in present if name and (ROOT / name).is_file()}
+    release_meta.ROOT = ROOT
+    listed = {path.relative_to(ROOT).as_posix() for path in release_meta.source_files()}
+    assert present == listed, f'tools/source-files.txt differs from the project: {sorted(present ^ listed)}'
 
 print(f'OK release engineering: SemVer/tag gate and native settings entrypoint verified for v{current}')

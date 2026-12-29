@@ -172,5 +172,3 @@ class DiagnosticsWriter implements AP.DiagnosticsWriter {
 }
 
 var api = { DiagnosticsWriter };
-if (typeof module !== "undefined")
-    module.exports = api;

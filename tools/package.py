@@ -41,9 +41,7 @@ def main():
     if BUNDLE.exists():
         shutil.rmtree(BUNDLE)
     shutil.copytree(DIST, BUNDLE)
-    for file in ('docs/README-INSTALACAO.md', 'docs/TESTES.md', 'docs/API-REFERENCES.md', 'docs/audits/PHASE-1-AUDIT.md', 'docs/audits/PHASE-2-AUDIT.md', 'docs/audits/PHASE-3-AUDIT.md', 'docs/audits/PHASE-4-AUDIT.md', 'docs/audits/PHASE-LIFECYCLE-AUDIT.md', 'docs/audits/PHASE-UX-AUDIT.md', 'docs/audits/PHASE-PERFORMANCE-AUDIT.md'):
-        name = Path(file).name
-        shutil.copyfile(ROOT / file, BUNDLE / ('README.md' if name == 'README-INSTALACAO.md' else name))
+    shutil.copyfile(ROOT / 'docs/INSTALL.md', BUNDLE / 'README.md')
     checks = '\n'.join(f'{sha(f)}  {f.relative_to(BUNDLE).as_posix()}'
                        for f in sorted(BUNDLE.rglob('*')) if f.is_file()) + '\n'
     (BUNDLE / 'SHA256SUMS').write_text(checks)

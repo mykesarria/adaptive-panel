@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const Meta = imports.gi.Meta;
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const WindowPolicy: AP.WindowPolicyModule = localModules?.windowPolicy ?? require("./windowPolicy");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const WindowPolicy: AP.WindowPolicyModule = localModules.windowPolicy.api;
 const MAXIMIZED = 1;
 const FULLSCREEN = 2;
 
@@ -432,5 +432,3 @@ class WindowTracker {
 }
 
 var api = { WindowTracker };
-if (typeof module !== "undefined")
-    module.exports = api;

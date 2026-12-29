@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
 
 interface NativeHeightOwnership {
     original: string | null;
@@ -309,5 +309,3 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
 }
 
 var api = { PanelHeightManager };
-if (typeof module !== "undefined")
-    module.exports = api;

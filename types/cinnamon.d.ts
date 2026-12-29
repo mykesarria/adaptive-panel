@@ -278,7 +278,7 @@ declare namespace Gjs {
         delete_async(priority: number, cancellable: null, callback: (file: GioFile, result: GioAsyncResult) => void): void;
         delete_finish(result: GioAsyncResult): boolean;
     }
-    interface SettingSpec { type: string; min?: number; max?: number; options?: Record<string, unknown>; }
+    interface SettingSpec { type: string; min?: number; max?: number; options?: Record<string, unknown>; default?: unknown; }
     type SavedSettings = Record<string, SettingSpec & { value: unknown }>;
     interface ExtensionSettings {
         isReady?: boolean;
@@ -370,29 +370,7 @@ declare namespace Gjs {
         byteArray: { fromString(value: string): Uint8Array; toString(value: Uint8Array): string };
         ui: {
             main: Main;
-            extension?: { getCurrentExtension?(): { imports: {
-                windowPolicy: AP.WindowPolicyModule;
-                windowRounder: { api: AP.WindowRounderModule };
-                panelProfiles: { api: AP.PanelProfilesModule };
-                cinnamonAdapter: { api: AP.CinnamonAdapterModule };
-                diagnosticsWriter: { api: AP.DiagnosticsWriterModule };
-                windowTracker: { api: AP.WindowTrackerModule };
-                updateScheduler: { api: AP.UpdateSchedulerModule };
-                geometryEngine: { api: AP.GeometryEngineModule };
-                panelOwnership: { api: AP.PanelOwnershipModule };
-                strutWorkareaManager: { api: AP.StrutWorkareaManagerModule };
-                styleEngine: { api: AP.StyleEngineModule };
-                panelHeightManager: { api: AP.PanelHeightManagerModule };
-                panelStateManager: { api: AP.PanelStateManagerModule };
-                panelGeometryManager: { api: AP.PanelGeometryManagerModule };
-                panelSyncCoordinator: { api: AP.PanelSyncCoordinatorModule };
-                nativeInteractionCoordinator: { api: AP.NativeInteractionCoordinatorModule };
-                signalRegistry: { api: AP.SignalRegistryModule };
-                panelRuntimeObserver: { api: AP.PanelRuntimeObserverModule };
-                panelContextMenuIntegration: { api: AP.PanelContextMenuIntegrationModule };
-                nativeAutohideBridge: { api: AP.NativeAutohideBridgeModule };
-                i18n: { api: AP.I18nModule };
-            } } | null };
+            extension?: { getCurrentExtension?(): { imports: AP.LocalModules } | null };
             panel: { PanelLoc: { top: number; bottom: number; left: number; right: number } };
             dnd: { isDragging(): boolean };
             tooltips?: { PanelItemTooltip?: { prototype: PanelPopup } };
@@ -450,29 +428,33 @@ declare namespace Gjs {
 }
 declare const imports: Gjs.Imports;
 declare const global: Gjs.Global;
-/** These are provided by Cinnamon's local-module loader, not by Node.js. */
-declare const module: { exports: unknown };
-declare function require(path: './windowPolicy'): AP.WindowPolicyModule;
-declare function require(path: './windowRounder'): AP.WindowRounderModule;
-declare function require(path: './panelProfiles'): AP.PanelProfilesModule;
-declare function require(path: './cinnamonAdapter'): AP.CinnamonAdapterModule;
-declare function require(path: './diagnosticsWriter'): AP.DiagnosticsWriterModule;
+/** Extension metadata object that every local module receives on Cinnamon 6.6. */
+declare const __meta: { imports: AP.LocalModules };
+/** Provided by the Cinnamon 6.6 module loader, not by Node.js. */
+declare function require(path: string): unknown;
 
-declare function require(path: './windowTracker'): AP.WindowTrackerModule;
-
-declare function require(path: './updateScheduler'): AP.UpdateSchedulerModule;
-declare function require(path: './geometryEngine'): AP.GeometryEngineModule;
-declare function require(path: './panelOwnership'): AP.PanelOwnershipModule;
-declare function require(path: './strutWorkareaManager'): AP.StrutWorkareaManagerModule;
-declare function require(path: './styleEngine'): AP.StyleEngineModule;
-declare function require(path: './panelHeightManager'): AP.PanelHeightManagerModule;
-declare function require(path: './panelStateManager'): AP.PanelStateManagerModule;
-declare function require(path: './panelGeometryManager'): AP.PanelGeometryManagerModule;
-declare function require(path: './panelSyncCoordinator'): AP.PanelSyncCoordinatorModule;
-
-declare function require(path: './nativeInteractionCoordinator'): AP.NativeInteractionCoordinatorModule;
-declare function require(path: './signalRegistry'): AP.SignalRegistryModule;
-declare function require(path: './panelRuntimeObserver'): AP.PanelRuntimeObserverModule;
-declare function require(path: './panelContextMenuIntegration'): AP.PanelContextMenuIntegrationModule;
-declare function require(path: './nativeAutohideBridge'): AP.NativeAutohideBridgeModule;
-declare function require(path: './i18n'): AP.I18nModule;
+declare namespace AP {
+    interface LocalModules {
+        windowPolicy: { api: AP.WindowPolicyModule };
+        windowRounder: { api: AP.WindowRounderModule };
+        panelProfiles: { api: AP.PanelProfilesModule };
+        cinnamonAdapter: { api: AP.CinnamonAdapterModule };
+        diagnosticsWriter: { api: AP.DiagnosticsWriterModule };
+        windowTracker: { api: AP.WindowTrackerModule };
+        updateScheduler: { api: AP.UpdateSchedulerModule };
+        geometryEngine: { api: AP.GeometryEngineModule };
+        panelOwnership: { api: AP.PanelOwnershipModule };
+        strutWorkareaManager: { api: AP.StrutWorkareaManagerModule };
+        styleEngine: { api: AP.StyleEngineModule };
+        panelHeightManager: { api: AP.PanelHeightManagerModule };
+        panelStateManager: { api: AP.PanelStateManagerModule };
+        panelGeometryManager: { api: AP.PanelGeometryManagerModule };
+        panelSyncCoordinator: { api: AP.PanelSyncCoordinatorModule };
+        nativeInteractionCoordinator: { api: AP.NativeInteractionCoordinatorModule };
+        signalRegistry: { api: AP.SignalRegistryModule };
+        panelRuntimeObserver: { api: AP.PanelRuntimeObserverModule };
+        panelContextMenuIntegration: { api: AP.PanelContextMenuIntegrationModule };
+        nativeAutohideBridge: { api: AP.NativeAutohideBridgeModule };
+        i18n: { api: AP.I18nModule };
+    }
+}

@@ -12,7 +12,7 @@ msgstr ""
 msgid "Adaptive Panel"
 msgstr ""
 
-msgid "Adaptive Cinnamon panels with per-panel profiles, native context-menu shortcuts, XApp-compatible settings and an event-driven runtime."
+msgid "Give each Cinnamon panel its own look and size: adaptive transparency, floating docks, rounded corners, window indicators and more."
 msgstr ""
 
 msgid "Opacity"
@@ -507,10 +507,10 @@ msgstr ""
 msgid "Selected panel"
 msgstr ""
 
-msgid "Reset"
+msgid "Reset this panel?"
 msgstr ""
 
-msgid "Reset this panel?"
+msgid "Reset"
 msgstr ""
 
 msgid "Reset all panels?"
@@ -603,6 +603,15 @@ msgstr ""
 msgid "Options in the Panel menu (global) section affect all panels."
 msgstr ""
 
+msgid "Replace your appearance settings?"
+msgstr ""
+
+msgid "The preset replaces the appearance you edited on this panel. This cannot be undone."
+msgstr ""
+
+msgid "Replace"
+msgstr ""
+
 msgid "%s will return to default values and customization will be disabled. The global window configuration will be kept."
 msgstr ""
 
@@ -640,6 +649,12 @@ msgid "Applies immediately to this panel. System disables customization without 
 msgstr ""
 
 msgid "Vertical panel: some Cinnamon applets may not provide a vertical layout. Adaptive Panel does not modify the internal layout or applet menus."
+msgstr ""
+
+msgid "Replace this panel’s settings?"
+msgstr ""
+
+msgid "The copied settings replace all the values you edited on this panel. This cannot be undone."
 msgstr ""
 
 msgid "%s · panel not found"

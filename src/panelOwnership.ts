@@ -49,5 +49,3 @@ var api = {
     AUTHORITY_CINNAMON,
     PanelOwnership
 };
-if (typeof module !== "undefined")
-    module.exports = api;

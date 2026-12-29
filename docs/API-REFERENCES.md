@@ -8,7 +8,7 @@ distinct from commit/refresh failure, and export errors do not lock editing.
 Per-profile timed Range/Spin edits are snapshotted and committed to their origin
 before selection changes. Normal 300 ms cadence and the canonical profile source
 remain unchanged. ATK labels target the actual header controls. See
-`audits/PHASE-UX-AUDIT.md` for the independently reproduced native XApp Tab limitation.
+`archive/2026-10-28-interface.md` for the independently reproduced native XApp Tab limitation.
 
 ## Lifecycle and persistence stability (unreleased)
 
@@ -18,7 +18,7 @@ the call. Window callbacks require their registration's current group identity.
 Canvas/icon callbacks require a live, current record. Global window/workspace
 handlers cannot register resources while disabled. Diagnostic removal is terminal
 and idempotent, with lanes checked against the shared registry; controller enable
-creates the writer for that activation. See `audits/PHASE-LIFECYCLE-AUDIT.md` for test
+creates the writer for that activation. See `archive/2026-10-27-ciclo-de-vida.md` for test
 semantics, actual session evidence and the physical suspend/resume boundary.
 
 The cached geometry argument guard remains active during a global panel pass:
@@ -29,7 +29,7 @@ parent minimization rather than Overview paint visibility. Native theme colour
 probes use the current selector plus original CSS without restyling live actors.
 The editor maps Xinerama/logical indices with `org.Cinnamon.GetMonitors` (250ms)
 and watches physical `org.cinnamon.Muffin.DisplayConfig.MonitorsChanged` rather
-than Cinnamon's workarea-wide notification. See `audits/PHASE-3-AUDIT.md` for ownership,
+than Cinnamon's workarea-wide notification. See `archive/2026-10-26-fase-3-paineis-e-monitores.md` for ownership,
 native tests and the outstanding multi-monitor fullscreen/Overview paint policy.
 The physical matrix used public Muffin `ApplyMonitorsConfig`: method 0 verifies,
 method 1 applies temporarily, and method 2 (persistent) is never used by the tests.
@@ -48,7 +48,7 @@ and shadows; radius/hover alone retain the theme's native indicator paint.
 Background records retire and rebind when moving between panels. Disabled hover
 animation writes only a previously owned icon displacement; an edge change
 reorients a currently hovered effect. Desired geometry origins stay inside the
-monitor even when horizontal panels exhaust vertical space. See `audits/PHASE-4-AUDIT.md`.
+monitor even when horizontal panels exhaust vertical space. See `archive/2026-10-25-fase-4-estilo-e-geometria.md`.
 
 Panel allocation/property/style notifications schedule one cached repair after
 native allocation returns. The existing delayed policy settle cannot delay that
@@ -95,7 +95,7 @@ document, preserving opaque fields and concurrent deletion. Full invalid files
 are never replaced by default installation. Canonical schema checks include the
 numeric endpoints that Cinnamon 6.6's strict native migration would otherwise lose.
 Imports/resets commit before callbacks and suspend editor-to-profile feedback.
-See `audits/PHASE-2-AUDIT.md` for the complete ownership and recovery contract.
+See `archive/2026-10-25-fase-2-persistencia.md` for the complete ownership and recovery contract.
 
 Absent panels restore `panels-height` through `PanelHeightManager.restoreById`,
 without accessing their old actors. Orphaned journals reconcile on enable and
@@ -339,7 +339,7 @@ reuse, with no style writes during forget. Styled actors mark destruction throug
 a bookkeeping-only signal. Partial SDK binding initialization calls `finalize()`
 before discarding its instance, releasing native registration and bound properties.
 
-See `audits/PHASE-1-AUDIT.md` for the findings, test coverage and remaining compatibility
+See `archive/2026-10-25-fase-1-integracao.md` for the findings, test coverage and remaining compatibility
 limits. The fullscreen/two-monitor/Modern Overview visibility interaction remains
 unresolved and has not been classified as independent of Adaptive Panel.
 
@@ -363,4 +363,4 @@ Linux [DRM client usage statistics](https://docs.kernel.org/gpu/drm-usage-stats.
 identify shared descriptors by device/client ID. The local collector deduplicates
 these before reading render-engine nanoseconds and resident shared-system buffers;
 unit-less memory values are bytes. These are Cinnamon-client statistics, not
-Adaptive Panel's isolated GPU time or dedicated VRAM. See `audits/PHASE-PERFORMANCE-AUDIT.md`.
+Adaptive Panel's isolated GPU time or dedicated VRAM. See `archive/2026-10-30-desempenho.md`.

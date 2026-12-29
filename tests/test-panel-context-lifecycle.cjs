@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const asModule = require('./as-module.cjs');
 
 class NativeItem {
     constructor(label, iconName) { this.label=label;this.iconName=iconName;this.handlers=new Map();this.next=0;this.destroyCalls=0; }
@@ -31,7 +32,7 @@ function load(name) {
     const source=fs.readFileSync(path.join(__dirname,'../src',name+'.ts'),'utf8');
     const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText;
     const module={exports:{}};
-    vm.runInNewContext(compiled,{module,imports,require:id=>load(id.slice(2))},{filename:name+'.js'});
+    vm.runInNewContext(asModule(compiled),{module,imports,require:id=>load(id.slice(2))},{filename:name+'.js'});
     return moduleCache[name]=module.exports;
 }
 const signals=new (load('signalRegistry').SignalRegistry)();

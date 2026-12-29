@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const Mainloop = imports.mainloop;
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
-const SchedulerModule: AP.UpdateSchedulerModule = localModules?.updateScheduler.api ?? require("./updateScheduler");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
+const SchedulerModule: AP.UpdateSchedulerModule = localModules.updateScheduler.api;
 
 const REBUILD_DELAY_MS = 350;
 const PROFILE_SETTLE_DELAY_MS = 120;
@@ -624,5 +624,3 @@ class NativeInteractionCoordinator implements AP.NativeInteractionCoordinatorIns
 }
 
 var api = { NativeInteractionCoordinator };
-if (typeof module !== "undefined")
-    module.exports = api;

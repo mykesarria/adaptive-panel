@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const asModule = require('./as-module.cjs');
 const root = process.env.AP_EXTENSION_ROOT || path.join(__dirname, '../dist/adaptive-panel@mykesarria');
 const schema = JSON.parse(fs.readFileSync(path.join(root, 'settings-schema.json')));
 let passed = 0;
@@ -308,7 +309,7 @@ function environment({ modernAllocation = false } = {}) {
         const mod={exports:{}};
         const context=vm.createContext({imports,global:globalObj,require:n=>load(n.replace(/^\.\//,'')),module:mod,exports:mod.exports,console});
         const exportHack=name==='extension'?'\nmodule.exports={AdaptivePanel};':'';
-        vm.runInContext(code+exportHack,context,{filename:name+'.js'});
+        vm.runInContext(asModule(code)+exportHack,context,{filename:name+'.js'});
         cache.set(name,mod.exports);return mod.exports;
     };
     const ext = new (load('extension').AdaptivePanel)({uuid:'adaptive-panel@mykesarria',path:'/extension'});
@@ -765,10 +766,10 @@ test('process manager shortcut opens Superlight, the Linux Mint 27 monitor, and 
     e.ext.enable();
     assert.ok(item(e),'Linux Mint 27 ships only Superlight: the shortcut must stay visible');
     item(e).activate();
-    assert.deepEqual(e.spawnedArgv.at(-1),['superlight','--page=processes']);
+    assert.deepEqual(e.spawnedArgv.at(-1),['superlight']);
     e.setProgramAvailable('gnome-system-monitor',true);
     item(e).activate();
-    assert.deepEqual(e.spawnedArgv.at(-1),['superlight','--page=processes'],'the system monitor wins when both are installed');
+    assert.deepEqual(e.spawnedArgv.at(-1),['superlight'],'the system monitor wins when both are installed');
     e.setProgramAvailable('superlight',false);
     item(e).activate();
     assert.deepEqual(e.spawnedArgv.at(-1),['gnome-system-monitor'],'the click uses what is installed now');
@@ -1238,10 +1239,10 @@ test('full mode works with edge-only OFF and removes all geometry gaps',()=>{
 test('full mode has priority; switching it off restores edge-only then floating',()=>{
     const e=environment();customPanel(e);setPanelPrefs(e,{adaptiveFullPanelEnabled:true},'1',false);e.workspace.windows=[maxWindow()];
     e.ext._syncAllPanels(false);assertFull(e);
-    setPanelPrefs(e,{adaptiveFullPanelEnabled:false},'1',false);e.ext._onSettingsChanged();
+    setPanelPrefs(e,{adaptiveFullPanelEnabled:false},'1',false);e.ext._syncAllPanels(true);
     assert.equal(state(e).adaptivePanelMode,'edge-only');assert.equal(e.actor.y,1040);assert.equal(e.actor.width,900);
     assert.ok(e.actor.style.includes('border-radius: 14px;'));
-    setPanelPrefs(e,{adaptiveAttachEnabled:false},'1',false);e.ext._onSettingsChanged();
+    setPanelPrefs(e,{adaptiveAttachEnabled:false},'1',false);e.ext._syncAllPanels(true);
     assert.equal(state(e).adaptivePanelMode,'custom');assert.equal(e.actor.y,1034);
     e.ext.disable();
 });
@@ -1263,7 +1264,7 @@ test('preference edits made during full mode are restored on exit, not lost',()=
     const e=environment();customPanel(e);setPanelPrefs(e,{adaptiveFullPanelEnabled:true},'1',false);e.workspace.windows=[maxWindow()];
     e.ext._syncAllPanels(false);assertFull(e);
     setPanelPrefs(e,{widthPixels:640,alignment:'left',sideMargin:11,edgeMargin:9,cornerRadius:8,styleShadowEnabled:false},'1',false);
-    e.ext._onSettingsChanged();assertFull(e);
+    e.ext._syncAllPanels(true);assertFull(e);
     e.workspace.windows[0].minimized=true;e.ext._syncAllPanels(false);
     assert.equal(e.actor.width,640);assert.equal(e.actor.x,11);assert.equal(e.actor.y,1031);
     assert.equal(state(e).reservationPixels,49);assert.ok(e.actor.style.includes('border-radius: 8px;'));
@@ -1423,7 +1424,7 @@ test('edge child radii and native corner actors restore without accumulating CSS
 test('disabling only full option restores native corners when custom rounding is off',()=>{
     const e=environment();const parts=addEdgeActors(e);e.ext.enable();setPanelPrefs(e,{adaptiveFullPanelEnabled:true},'1',false);
     e.workspace.windows=[maxWindow()];e.ext._syncAllPanels(false);assert.equal(parts.corner.opacity,0);
-    setPanelPrefs(e,{adaptiveFullPanelEnabled:false},'1',false);e.ext._onSettingsChanged();assert.equal(parts.corner.opacity,197);
+    setPanelPrefs(e,{adaptiveFullPanelEnabled:false},'1',false);e.ext._syncAllPanels(true);assert.equal(parts.corner.opacity,197);
     assert.equal(parts.rightChild.style,'color: blue;');assert.equal(state(e).edgeActorStyles.size,0);e.ext.disable();
 });
 test('full mode survives panel reconstruction and forgets destroyed child actors',()=>{
@@ -2825,7 +2826,7 @@ test('2.9.3 diagnostics publish performance counters and panel integrity',()=>{
     e.ext.disable();
 });
 
-test('live diagnostics skip detail scans and the editor queries only the requested radius',()=>{
+test('D-Bus diagnostics skip the state file and the editor queries only the requested radius',()=>{
     const e=environment(), gio=e.imports.gi.Gio, bus={};
     let endpoint, unexports=0, radiusReads=[], dndScans=0, windowDetails=[];
     gio.DBus={session:bus};
@@ -2844,17 +2845,12 @@ test('live diagnostics skip detail scans and the editor queries only the request
     e.ext._styleEngine.applicationRadiusLimit=panelId=>{radiusReads.push(panelId);return limit;};
     e.ext.enable();
     e.ext._rounder={getDiagnostics:detailed=>{windowDetails.push(detailed);return {windows:[]};},destroy:()=>{}};
-    const id=e.ext._diagnosticsWriter.pendingSourceId;
-    const source=e.sources.get(id);
-    e.sources.delete(id);
-    assert.equal(source.fn(),false);
-    const live=JSON.parse(Object.values(e.written)[0]);
-    assert.equal(live.diagnosticsMode,'live');
-    assert.equal(live.panels[0].applicationRadiusLimit,undefined);
-    assert.equal(live.panelEditDnd,undefined);
+    e.ext._syncAllPanels(false);
+    assert.equal(e.ext._diagnosticsWriter.pendingSourceId,0);e.flush();
+    assert.equal(e.getWriteCount(),0,'the state file is only a fallback for a missing D-Bus endpoint');
     assert.equal(radiusReads.length,0);
     assert.equal(dndScans,0);
-    assert.deepEqual(windowDetails,[false]);
+    assert.equal(windowDetails.length,0);
     assert.equal(endpoint.GetApplicationRadiusLimit('1'),19);
     limit=23.5;
     assert.equal(endpoint.GetApplicationRadiusLimit('1'),23.5,'radius requests read the current allocation');
@@ -2866,7 +2862,7 @@ test('live diagnostics skip detail scans and the editor queries only the request
     assert.equal(detailed.panels[0].applicationRadiusLimit,23.5);
     assert.equal(detailed.panelEditDnd.length,1);
     assert.equal(dndScans,1);
-    assert.deepEqual(windowDetails,[false,true]);
+    assert.equal(windowDetails.length,1);
     e.ext.disable();
     assert.equal(unexports,1);
     assert.equal(e.sources.size,0);
@@ -2917,6 +2913,22 @@ test('2.9.4 window rounder changes dirty diagnostics only, without panel travers
     e.ext._rounder._onChanged();e.flush();
     assert.equal(e.ext._metrics.panelSyncs,panelSyncs);assert.equal(e.ext._metrics.geometryWrites,geometry);assert.equal(e.ext._metrics.styleWrites,styles);assert.equal(e.ext._metrics.windowSnapshotBuilds,snapshots);
     assert.equal(e.ext._updateScheduler.pendingGlobalDirtyMask,0);assert.equal(e.errors.length,0);e.ext.disable();
+});
+
+test('window corner settings reconfigure the rounder without a panel pass',()=>{
+    const e=environment();e.ext.enable();e.flush();
+    const passes=e.ext._metrics.syncPasses,panels=e.ext._metrics.panelSyncs;
+    e.ext.settings.setExternalValue('window-corners-enabled',true);assert.ok(e.ext._rounder);
+    const applied=[],configure=e.ext._rounder.configure.bind(e.ext._rounder);
+    e.ext._rounder.configure=options=>{applied.push([options.radius,options.exclude]);configure(options);};
+    e.ext.settings.setExternalValue('window-corner-radius',20);
+    e.ext.settings.setExternalValue('window-corners-exclude','firefox');
+    assert.deepEqual(applied,[[20,''],[20,'firefox']]);
+    assert.ok(e.ext._diagnosticsWriter.pendingSourceId,'diagnostics still learn about the change');
+    e.flush();
+    assert.equal(e.ext._metrics.syncPasses,passes);assert.equal(e.ext._metrics.panelSyncs,panels);
+    e.ext.settings.setExternalValue('window-corners-enabled',false);assert.equal(e.ext._rounder,null);
+    assert.equal(e.errors.length,0);e.ext.disable();
 });
 
 test('2.9.3 stress: repeated maximize, restore and dirty bursts leave one helper and no pending work',()=>{

@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const engine = require(path.resolve(__dirname, '../.build/geometryEngine.js'));
+const engine = require('./as-module.cjs').load(path.resolve(__dirname, '../.build/geometryEngine.js'));
 
 const monitor = {x:0,y:0,width:1920,height:1080};
 const bottom = engine.nativePanelGeometry({position:'bottom', monitor, thickness:40});

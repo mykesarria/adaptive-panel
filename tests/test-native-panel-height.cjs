@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const asModule = require('./as-module.cjs');
 const root = process.env.AP_EXTENSION_ROOT || path.resolve(__dirname, '../.build');
 
 class Actor {
@@ -24,7 +25,7 @@ function environment(own = false) {
     const imports = {mainloop, ui:{panel:{PanelLoc:{top:0,bottom:1}}}};
     function load(name) {
         const module = {exports:{}};
-        vm.runInNewContext(fs.readFileSync(path.join(root, name + '.js'), 'utf8'), {
+        vm.runInNewContext(asModule(fs.readFileSync(path.join(root, name + '.js'), 'utf8')), {
             module, imports, require:()=>({
                 restorePanelLayout(){}, getNativeAutohideMode:()=> 'false', isPointerBusy:()=>false,
                 actorAllocationSignal:'allocation-changed', getActorRect:actor=>actor
@@ -173,7 +174,7 @@ function journalEnvironment(initialJournal = '{}', initialHeights = ['1:40','2:3
     let deferred = 0, journal = initialJournal, heights = [...initialHeights], failNative=false, failJournal=()=>false;
     const writes = [], journalWrites=[], errors = [];
     const module = {exports:{}};
-    vm.runInNewContext(fs.readFileSync(path.join(root, 'panelHeightManager.js'), 'utf8'), {
+    vm.runInNewContext(asModule(fs.readFileSync(path.join(root, 'panelHeightManager.js'), 'utf8')), {
         module, imports:{ui:{}}, require:()=>({}), global:{settings:{
             get_strv:()=>[...heights],
             set_strv:(_key, value)=>{

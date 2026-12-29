@@ -2,8 +2,8 @@
 const Meta = imports.gi.Meta;
 const Main = imports.ui?.main;
 const Mainloop = imports.mainloop;
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
 
 interface PatchRecord {
     mouseOnPanel: (() => boolean) | null;
@@ -512,5 +512,3 @@ class NativeAutohideBridge implements AP.NativeAutohideBridgeInstance {
 }
 
 var api = { NativeAutohideBridge };
-if (typeof module !== "undefined")
-    module.exports = api;

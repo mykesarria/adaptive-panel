@@ -545,7 +545,7 @@ if (!failures)
 // globally, is hidden when the executable is unavailable, and is indexed in
 // PopupMenu's menu-item domain. Raw box children are not equivalent because
 // submenus contribute extra actors.
-for (const token of ['_("Open Process Manager")', 'PROCESS_COMMANDS = [["superlight", "--page=processes"], ["gnome-system-monitor"]]', 'Util.spawn(command)', 'showProcessManager()', 'GLib.find_program_in_path(command[0]', 'getPanelContextMenuInsertPositionBeforeLast(menu)', 'menu.addMenuItem(processItem']) {
+for (const token of ['_("Open Process Manager")', 'PROCESS_COMMANDS = ["superlight", "gnome-system-monitor"]', 'Util.spawn([command])', 'showProcessManager()', 'GLib.find_program_in_path(command)', 'getPanelContextMenuInsertPositionBeforeLast(menu)', 'menu.addMenuItem(processItem']) {
     if (!panelContextMenuSource.includes(token))
         fail(`3.2 process-manager menu integration missing: ${token}`);
 }

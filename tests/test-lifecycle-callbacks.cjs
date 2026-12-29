@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const asModule = require('./as-module.cjs');
 const sourceRoot = process.env.AP_LIFECYCLE_SOURCE_ROOT || path.join(__dirname, '../src');
 
 function environment() {
@@ -30,7 +31,7 @@ function environment() {
         const code = ts.transpileModule(fs.readFileSync(path.join(sourceRoot,name+'.ts'),'utf8'),
             {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText;
         const module = {exports:{}};
-        vm.runInNewContext(code,{imports,module,require:name=>name==='./cinnamonAdapter'?{isPointerBusy:()=>busy}:load(name.slice(2))},
+        vm.runInNewContext(asModule(code),{imports,module,require:name=>name==='./cinnamonAdapter'?{isPointerBusy:()=>busy}:load(name.slice(2))},
             {filename:name+'.js'});
         modules.set(name,module.exports); return module.exports;
     }

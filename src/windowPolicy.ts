@@ -51,6 +51,4 @@ function parseExclusions(text: unknown): Set<string> {
     return new Set(String(text || "").split(/[,;\n]/).map(s => s.trim().toLowerCase()).filter(Boolean));
 }
 
-// CommonJS is supplied by Cinnamon's local-module loader and by the tests.
-if (typeof module !== "undefined")
-    module.exports = { isFullscreen, maximizedAxes, isFullyMaximized, isTiled, showingDesktop, parseExclusions } satisfies AP.WindowPolicyModule;
+var api = { isFullscreen, maximizedAxes, isFullyMaximized, isTiled, showingDesktop, parseExclusions } satisfies AP.WindowPolicyModule;

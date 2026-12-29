@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const asModule = require('./as-module.cjs');
 
 function environment(edge = 'bottom', nativeMode = 'false', own = false) {
     let enabled = true, syncing = false, editing = false, dragging = false, buttons = 0, allocating = false;
@@ -38,7 +39,7 @@ function environment(edge = 'bottom', nativeMode = 'false', own = false) {
         const source = fs.readFileSync(path.join(__dirname,'../src',name+'.ts'),'utf8');
         const script = ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText;
         const context = {module:{exports:{}},imports,global,require:id=>load(id.slice(2))};
-        vm.runInNewContext(script,context,{filename:name+'.js'});
+        vm.runInNewContext(asModule(script),context,{filename:name+'.js'});
         return modules[name]=context.module.exports;
     }
     const adapter = load('cinnamonAdapter');

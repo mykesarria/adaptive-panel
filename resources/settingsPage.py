@@ -852,18 +852,34 @@ class ProfileBridge:
         self._reload_reset_profiles()
         return True
 
+    def _preset_values(self, name):
+        # Start with defaults for the fields owned by presets so switching
+        # from Dock to Discreet does not retain floating geometry.
+        defaults = self._defaults()
+        owned = {key for values in _VISUAL_PRESETS.values() for key in values}
+        return {**{key: copy.deepcopy(defaults[key]) for key in owned}, **_VISUAL_PRESETS[name]}
+
+    def preset_discards_edits(self, name):
+        """Whether a preset would replace values that no preset can bring back."""
+        profile = self.selected_profile()
+        if profile is None or name == "system" or name not in _VISUAL_PRESETS:
+            return False
+        values = profile["values"]
+        return not any(all(values.get(key) == value for key, value in self._preset_values(preset).items())
+                       for preset in _VISUAL_PRESETS)
+
+    def copy_discards_edits(self, source_id):
+        profile = self.selected_profile()
+        source = self.doc["profiles"].get(str(source_id))
+        return bool(profile and source) and profile["values"] not in (source["values"], self._defaults())
+
     def apply_preset(self, name):
         profile = self.selected_profile()
         if profile is None or name not in _VISUAL_PRESETS:
             return False
         profile["enabled"] = name != "system"
         if name != "system":
-            # Start with defaults for the fields owned by presets so switching
-            # from Dock to Discreet does not retain floating geometry.
-            defaults = self._defaults()
-            for key in {key for values in _VISUAL_PRESETS.values() for key in values}:
-                profile["values"][key] = copy.deepcopy(defaults[key])
-            profile["values"].update(_VISUAL_PRESETS[name])
+            profile["values"].update(self._preset_values(name))
         self._save()
         self._reload_reset_profiles()
         return True
@@ -1834,17 +1850,28 @@ class ScrollableSettingsPage(SettingsPage):
         self._run_profile_action(self._bridge.set_enabled, switch.get_active())
 
     def _on_preset_clicked(self, button):
-        if self._bridge:
-            self._run_profile_action(self._bridge.apply_preset, self._preset_combo.get_active_id())
+        if not self._bridge:
+            return
+        name = self._preset_combo.get_active_id()
+        if not self._bridge.preset_discards_edits(name) or self._confirm_replacement(
+            _("Replace your appearance settings?"),
+            _("The preset replaces the appearance you edited on this panel. This cannot be undone."),
+            _("Replace"),
+        ):
+            self._run_profile_action(self._bridge.apply_preset, name)
 
     def _on_copy_clicked(self, button):
         if not self._bridge:
             return
         source = self._copy_combo.get_active_id()
-        if source:
+        if source and (not self._bridge.copy_discards_edits(source) or self._confirm_replacement(
+            _("Replace this panel’s settings?"),
+            _("The copied settings replace all the values you edited on this panel. This cannot be undone."),
+            _("Replace"),
+        )):
             self._run_profile_action(self._bridge.copy_from, source)
 
-    def _confirm_reset(self, title, message):
+    def _confirm_replacement(self, title, message, action):
         parent = self.get_toplevel()
         dialog = Gtk.MessageDialog(
             transient_for=parent if isinstance(parent, Gtk.Window) else None,
@@ -1854,7 +1881,7 @@ class ScrollableSettingsPage(SettingsPage):
             text=title,
         )
         dialog.format_secondary_text(message)
-        dialog.add_button(_("Reset"), Gtk.ResponseType.OK)
+        dialog.add_button(action, Gtk.ResponseType.OK)
         destructive = dialog.get_widget_for_response(Gtk.ResponseType.OK)
         if destructive is not None:
             destructive.get_style_context().add_class("destructive-action")
@@ -1867,18 +1894,20 @@ class ScrollableSettingsPage(SettingsPage):
         if not self._bridge:
             return
         title, _subtitle, _present = self._bridge.selected_descriptor()
-        if self._confirm_reset(
+        if self._confirm_replacement(
             _("Reset this panel?"),
             _("%s will return to default values and customization will be disabled. The global window configuration will be kept.") % title,
+            _("Reset"),
         ):
             self._run_profile_action(self._bridge.reset_selected)
 
     def _on_reset_all_clicked(self, button):
         if not self._bridge:
             return
-        if self._confirm_reset(
+        if self._confirm_replacement(
             _("Reset all panels?"),
             _("All panel profiles will return to default values and be disabled. The global window configuration will be kept."),
+            _("Reset"),
         ):
             self._run_profile_action(self._bridge.reset_all)
 

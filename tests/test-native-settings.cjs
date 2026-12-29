@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
+const asModule = require('./as-module.cjs');
 const schema=JSON.parse(fs.readFileSync(path.join(__dirname,'../resources/settings-schema.json')));
 const source=fs.readFileSync(path.join(__dirname,'../src/extension.ts'),'utf8');
 const ast=ts.createSourceFile('extension.ts',source,ts.ScriptTarget.Latest,true);
@@ -48,7 +49,7 @@ function environment(raw,upgrade=false,full=false){
   finalize(){for(const {v}of this.bindings.values())delete this.obj[v];this.bindings.clear();}
  }
  const profileModule={exports:{}};
- vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/panelProfiles.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText,{module:profileModule});
+ vm.runInNewContext(asModule(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/panelProfiles.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText),{module:profileModule});
  const context={UUID:'adaptive-panel@mykesarria',Settings:{ExtensionSettings:NativeSettings},PanelProfiles:profileModule.exports,Gio:{FileCreateFlags:{NONE:0},Cancellable:class{cancel(){this.cancelled=true;}}},ByteArray:{fromString:s=>Buffer.from(s),toString:b=>String(b)},global:{logError:m=>errors.push(String(m))},module:{exports:{}}};
  vm.runInNewContext(script,context);
  const changes=[];const c={settings:null,metadata:{uuid:'adaptive-panel@mykesarria'},_onLegacyPanelSettingChanged(){},_onSettingsChanged(){changes.push('global');},_onProfilesChanged(){changes.push('profiles');},_onPanelMenuSettingsChanged(){}};
@@ -61,9 +62,22 @@ for(const endpoint of ['min','max']){
  for(const[k,s]of Object.entries(schema))if(s.min!==undefined)assert.equal(e.read()[k].value,s[endpoint],k+' preserves '+endpoint);
 }
 for(const raw of ['{broken','[]','null','42','{}','{"junk":{"value":42}}']){const e=environment(raw);assert.equal(e.file.raw,raw,'invalid full configuration must never be replaced with defaults');assert.equal(e.c.settings,null);assert.equal(e.file.writes,0);}
-for(const [key,value] of [['window-corners-enabled','false'],['window-corner-radius',999],['panel-profiles-json',null],['width-mode',['fixed']]]){
+for(const [key,value] of [['window-corners-enabled','false'],['window-corner-radius','12'],['panel-profiles-json',null],['width-mode',['fixed']]]){
  const d=data();d[key].value=value;const raw=JSON.stringify(d),e=environment(raw);
  assert.equal(e.file.raw,raw,key+' invalid value remains recoverable');assert.equal(e.file.writes,0);assert.equal(e.c.settings,null);
+}
+// An update can narrow a range or drop an option: only that value moves, never the other choices.
+for(const [key,value,expected] of [['window-corner-radius',999,schema['window-corner-radius'].max],['window-corner-radius',-5,schema['window-corner-radius'].min],['width-mode','retired-option',schema['width-mode'].default]]){
+ const d=data();d[key].value=value;d['normal-opacity'].value=31;d['panel-profiles-json'].value='{"version":2,"profiles":{}}';
+ const raw=JSON.stringify(d),e=environment(raw);
+ assert.ok(e.c.settings,key+' outside the current schema must not disable every setting');
+ assert.equal(e.c.settings.getValue(key),expected);assert.equal(e.c.settings.getValue('normal-opacity'),31);
+ assert.equal(e.file.raw,raw,'reading never rewrites the saved file');
+ assert.ok(e.errors.some(m=>m.includes(key)),'the adjusted value is logged');
+ e.c.settings.setValue('normal-opacity',32);
+ assert.equal(e.read()[key].value,expected);assert.equal(e.read()['normal-opacity'].value,32);
+ assert.equal(e.read()['panel-profiles-json'].value,'{"version":2,"profiles":{}}');
+ const upgraded=environment(raw,true);assert.equal(upgraded.read()[key].value,expected);assert.equal(upgraded.read()['normal-opacity'].value,31);
 }
 {
  const e=environment(JSON.stringify(data())),original=e.file.raw;

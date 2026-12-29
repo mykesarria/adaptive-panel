@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
-const SchedulerModule: AP.UpdateSchedulerModule = localModules?.updateScheduler.api ?? require("./updateScheduler");
-const GeometryEngine: AP.GeometryEngineModule = localModules?.geometryEngine.api ?? require("./geometryEngine");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
+const SchedulerModule: AP.UpdateSchedulerModule = localModules.updateScheduler.api;
+const GeometryEngine: AP.GeometryEngineModule = localModules.geometryEngine.api;
 
 const DIRTY_GEOMETRY = SchedulerModule.DIRTY_GEOMETRY;
 const DIRTY_STYLE = SchedulerModule.DIRTY_STYLE;
@@ -391,5 +391,3 @@ class PanelSyncCoordinator implements AP.PanelSyncCoordinatorInstance {
 }
 
 var api = { PanelSyncCoordinator };
-if (typeof module !== "undefined")
-    module.exports = api;

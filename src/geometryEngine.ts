@@ -161,5 +161,3 @@ var api = {
     geometryEquals,
     rectsTouchOrOverlap
 };
-if (typeof module !== "undefined")
-    module.exports = api;

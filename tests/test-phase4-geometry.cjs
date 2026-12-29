@@ -5,12 +5,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const asModule = require('./as-module.cjs');
 
 function load(name) {
     const source = fs.readFileSync(path.join(__dirname, '../src', name + '.ts'), 'utf8');
     const code = ts.transpileModule(source, {compilerOptions: {target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText;
     const context = {module:{exports:{}}};
-    vm.runInNewContext(code, context, {filename:name + '.js'});
+    vm.runInNewContext(asModule(code), context, {filename:name + '.js'});
     return context.module.exports;
 }
 const engine = load('geometryEngine');

@@ -175,5 +175,3 @@ class PanelStateManager implements AP.PanelStateManagerInstance {
 }
 
 var api = { PanelStateManager };
-if (typeof module !== "undefined")
-    module.exports = api;

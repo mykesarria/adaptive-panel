@@ -76,5 +76,3 @@ class SignalRegistry implements AP.SignalRegistryInstance {
 }
 
 var api = { SignalRegistry };
-if (typeof module !== "undefined")
-    module.exports = api;

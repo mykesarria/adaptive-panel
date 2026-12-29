@@ -18,5 +18,3 @@ function _(text: string): string {
 }
 
 var api = { DOMAIN, _ };
-if (typeof module !== "undefined")
-    module.exports = api;

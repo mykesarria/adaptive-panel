@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const asModule = require('./as-module.cjs');
 const root = process.env.AP_EXTENSION_ROOT || path.resolve(__dirname, '../.build');
 
 class Signals {
@@ -40,7 +41,7 @@ class Canvas extends Signals {
 const imports = {gi:{St:{}, Gtk:{}, Clutter:{Canvas, Color:{from_string:()=>[true, {red:255, green:255, blue:255}]}}}, ui:{panel:{PanelLoc:{top:0, bottom:1, left:2, right:3}}}};
 function load(name) {
     const module = {exports:{}};
-    vm.runInNewContext(fs.readFileSync(path.join(root, name + '.js'), 'utf8'), {
+    vm.runInNewContext(asModule(fs.readFileSync(path.join(root, name + '.js'), 'utf8')), {
         imports, global:{ui_scale:1}, module, require:()=>({actorAllocationSignal:'allocation-changed'})
     }, {filename:name + '.js'});
     return module.exports;

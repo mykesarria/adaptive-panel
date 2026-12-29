@@ -277,5 +277,3 @@ var api = {
     mergeProfileChanges,
     cloneValues
 };
-if (typeof module !== "undefined")
-    module.exports = api;

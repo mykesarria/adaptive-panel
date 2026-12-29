@@ -3,8 +3,8 @@ const Main = imports.ui.main;
 const St = imports.gi.St;
 const Panel = imports.ui.panel;
 
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
 
 /**
  * Owns work-area reservation and native panel strut policy.
@@ -212,5 +212,3 @@ class StrutWorkareaManager implements AP.StrutWorkareaManagerInstance {
 }
 
 var api = { StrutWorkareaManager };
-if (typeof module !== "undefined")
-    module.exports = api;

@@ -8,27 +8,32 @@ const Settings = imports.ui.settings;
 const Gio = imports.gi.Gio;
 const ByteArray = imports.byteArray;
 
-// Cinnamon 6.8 has a native xlet importer. Cinnamon 6.6 provides require instead.
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const PanelProfiles: AP.PanelProfilesModule = localModules?.panelProfiles.api ?? require("./panelProfiles");
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
-const Diagnostics: AP.DiagnosticsWriterModule = localModules?.diagnosticsWriter.api ?? require("./diagnosticsWriter");
-const WindowTrackerModule: AP.WindowTrackerModule = localModules?.windowTracker.api ?? require("./windowTracker");
-const GeometryEngine: AP.GeometryEngineModule = localModules?.geometryEngine.api ?? require("./geometryEngine");
-const SchedulerModule: AP.UpdateSchedulerModule = localModules?.updateScheduler.api ?? require("./updateScheduler");
-const PanelOwnershipModule: AP.PanelOwnershipModule = localModules?.panelOwnership.api ?? require("./panelOwnership");
-const StrutWorkareaModule: AP.StrutWorkareaManagerModule = localModules?.strutWorkareaManager.api ?? require("./strutWorkareaManager");
-const StyleEngineModule: AP.StyleEngineModule = localModules?.styleEngine.api ?? require("./styleEngine");
-const PanelHeightModule: AP.PanelHeightManagerModule = localModules?.panelHeightManager.api ?? require("./panelHeightManager");
-const PanelStateModule: AP.PanelStateManagerModule = localModules?.panelStateManager.api ?? require("./panelStateManager");
-const PanelGeometryModule: AP.PanelGeometryManagerModule = localModules?.panelGeometryManager.api ?? require("./panelGeometryManager");
-const PanelSyncModule: AP.PanelSyncCoordinatorModule = localModules?.panelSyncCoordinator.api ?? require("./panelSyncCoordinator");
-const NativeInteractionModule: AP.NativeInteractionCoordinatorModule = localModules?.nativeInteractionCoordinator.api ?? require("./nativeInteractionCoordinator");
-const SignalRegistryModule: AP.SignalRegistryModule = localModules?.signalRegistry.api ?? require("./signalRegistry");
-const PanelRuntimeObserverModule: AP.PanelRuntimeObserverModule = localModules?.panelRuntimeObserver.api ?? require("./panelRuntimeObserver");
-const PanelContextMenuIntegrationModule: AP.PanelContextMenuIntegrationModule = localModules?.panelContextMenuIntegration.api ?? require("./panelContextMenuIntegration");
-const NativeAutohideBridgeModule: AP.NativeAutohideBridgeModule = localModules?.nativeAutohideBridge.api ?? require("./nativeAutohideBridge");
-const I18n: AP.I18nModule = localModules?.i18n.api ?? require("./i18n");
+// Cinnamon 6.8 has a native xlet importer. Cinnamon 6.6 only offers its CommonJS
+// loader: its global importer never reloads a module after the extension is updated.
+// On 6.6 this one loader reaches the other modules through their common metadata.
+const currentExtension = imports.ui?.extension?.getCurrentExtension?.();
+if (!currentExtension)
+    __meta.imports = new Proxy({} as AP.LocalModules, { get: (_target, name) => require(`./${String(name)}`) });
+const localModules = currentExtension?.imports ?? __meta.imports;
+const PanelProfiles: AP.PanelProfilesModule = localModules.panelProfiles.api;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
+const Diagnostics: AP.DiagnosticsWriterModule = localModules.diagnosticsWriter.api;
+const WindowTrackerModule: AP.WindowTrackerModule = localModules.windowTracker.api;
+const GeometryEngine: AP.GeometryEngineModule = localModules.geometryEngine.api;
+const SchedulerModule: AP.UpdateSchedulerModule = localModules.updateScheduler.api;
+const PanelOwnershipModule: AP.PanelOwnershipModule = localModules.panelOwnership.api;
+const StrutWorkareaModule: AP.StrutWorkareaManagerModule = localModules.strutWorkareaManager.api;
+const StyleEngineModule: AP.StyleEngineModule = localModules.styleEngine.api;
+const PanelHeightModule: AP.PanelHeightManagerModule = localModules.panelHeightManager.api;
+const PanelStateModule: AP.PanelStateManagerModule = localModules.panelStateManager.api;
+const PanelGeometryModule: AP.PanelGeometryManagerModule = localModules.panelGeometryManager.api;
+const PanelSyncModule: AP.PanelSyncCoordinatorModule = localModules.panelSyncCoordinator.api;
+const NativeInteractionModule: AP.NativeInteractionCoordinatorModule = localModules.nativeInteractionCoordinator.api;
+const SignalRegistryModule: AP.SignalRegistryModule = localModules.signalRegistry.api;
+const PanelRuntimeObserverModule: AP.PanelRuntimeObserverModule = localModules.panelRuntimeObserver.api;
+const PanelContextMenuIntegrationModule: AP.PanelContextMenuIntegrationModule = localModules.panelContextMenuIntegration.api;
+const NativeAutohideBridgeModule: AP.NativeAutohideBridgeModule = localModules.nativeAutohideBridge.api;
+const I18n: AP.I18nModule = localModules.i18n.api;
 const _ = I18n._;
 
 const UUID = "adaptive-panel@mykesarria";
@@ -444,20 +449,36 @@ AdaptivePanel.prototype = {
                             (!entry || typeof entry !== "object" || Array.isArray(entry))))
                         throw new Error("Invalid settings file; original contents preserved");
                     const schema = this._schema ||= this._loadTemplate()[1];
+                    const adjusted: string[] = [];
                     let recognized = 0;
                     for (const [key, entry] of Object.entries(data)) {
                         if (key === "__md5__") continue;
                         const value = (entry as { value?: unknown }).value;
                         if (!Object.prototype.hasOwnProperty.call(schema, key) || value === undefined) continue;
                         recognized++;
-                        if (!this._checkSanity(value, schema[key]))
+                        if (this._checkSanity(value, schema[key])) continue;
+                        // An update may narrow a range or drop an option. Anything else is damage.
+                        const usable = this._nearestAllowed(value, schema[key]);
+                        if (usable === undefined)
                             throw new Error(`Invalid setting '${key}'; original contents preserved`);
+                        (entry as { value?: unknown }).value = usable;
+                        adjusted.push(`'${key}' from ${JSON.stringify(value)} to ${JSON.stringify(usable)}`);
                     }
                     if (!recognized) throw new Error("Incomplete settings file; original contents preserved");
                     this._etag = etag;
                     this._sourceContents = raw;
                     this._readFailed = false;
+                    if (adjusted.length)
+                        global.logError(`[${UUID}] settings outside the current limits were adjusted: ${adjusted.join(", ")}`);
                     return data as Gjs.SavedSettings;
+                }
+
+                private _nearestAllowed(value: unknown, spec: Gjs.SettingSpec): unknown {
+                    if ((spec.type === "spinbutton" || spec.type === "scale") && typeof value === "number" && Number.isFinite(value))
+                        return Math.min(spec.max!, Math.max(spec.min!, value));
+                    if ((spec.type === "combobox" || spec.type === "radiogroup") && typeof value === "string")
+                        return spec.default;
+                    return undefined;
                 }
 
                 _doInstall(template: Gjs.SavedSettings): void {
@@ -627,7 +648,17 @@ AdaptivePanel.prototype = {
     enable: function(this: AP.Controller): void {
         if (this._enabled)
             return;
+        try {
+            this._activate();
+        } catch (error) {
+            // Cinnamon only logs a failed activation; it never calls disable() for it.
+            global.logError(`[${UUID}] activation failed; panels return to the native look: ${error}`);
+            this.disable();
+            throw error;
+        }
+    },
 
+    _activate: function(this: AP.Controller): void {
         this._diagnosticsWriter = new Diagnostics.DiagnosticsWriter(
             this._diagnosticsPath,
             DIAGNOSTICS_WRITE_DELAY_MS,
@@ -786,57 +817,52 @@ AdaptivePanel.prototype = {
         if (!this._enabled)
             return;
 
+        // Every step runs even when another one fails: a leftover signal or a
+        // customized panel would otherwise survive until the session ends.
+        const attempt = (name: string, step: () => void): void => {
+            try { step(); }
+            catch (error) { global.logError(`[${UUID}] cleanup step '${name}' failed: ${error}`); }
+        };
+
         // Stop all asynchronous work first.  This is intentionally done before
         // touching panel actors: panel/appet actors can be destroyed while
         // Cinnamon is rebuilding the shell.
         this._enabled = false;
-        try { this._diagnosticsBus?.unexport(); }
-        catch (error) { global.logError(`[${UUID}] could not unexport diagnostics: ${error}`); }
+        attempt("diagnostics endpoint", () => this._diagnosticsBus?.unexport());
         this._diagnosticsBus = null;
-        this._nativeInteractionCoordinator.cancelAll();
-        this._updateScheduler.cancel();
-        this._panelRuntimeObserver.cancelGeometrySettles();
-        this._panelRuntimeObserver.cancelAutohideReconciles();
-        this._diagnosticsWriter.cancel();
-        this._updateScheduler.clearPending();
-        this._windowTracker.invalidateSnapshot();
-        if (this._rounder) {
-            this._rounder.destroy();
-            this._rounder = null;
-        }
+        attempt("native interaction", () => this._nativeInteractionCoordinator.cancelAll());
+        attempt("scheduler", () => this._updateScheduler.cancel());
+        attempt("geometry settles", () => this._panelRuntimeObserver.cancelGeometrySettles());
+        attempt("autohide reconciles", () => this._panelRuntimeObserver.cancelAutohideReconciles());
+        attempt("diagnostics timer", () => this._diagnosticsWriter.cancel());
+        attempt("pending updates", () => this._updateScheduler.clearPending());
+        attempt("window snapshot", () => this._windowTracker.invalidateSnapshot());
+        attempt("window corners", () => this._rounder?.destroy());
+        this._rounder = null;
         this._rounderError = null;
 
-        this._windowTracker.clear();
-        this._panelContextMenuIntegration.clear();
-        this._nativeAutohideBridge.clear();
-        this._panelRuntimeObserver.clearTracking();
+        attempt("windows", () => this._windowTracker.clear());
+        attempt("panel menu", () => this._panelContextMenuIntegration.clear());
+        attempt("native autohide", () => this._nativeAutohideBridge.clear());
+        attempt("panel tracking", () => this._panelRuntimeObserver.clearTracking());
+        attempt("signals", () => this._signalRegistry.disconnectAll());
 
-        this._signalRegistry.disconnectAll();
-        this._cancelDeferredSaves();
-        this._saveAdoptedProfiles();
-        try {
-            this._restoreAllPanels();
-            this._panelHeightManager.flush();
-        } finally {
-            try {
-                this._diagnosticsWriter.remove();
-            } catch (e) {
-                global.logError(`[${UUID}] diagnostics cleanup failed: ${e}`);
-            }
-            if (this.settings) {
-                try { this.settings.finalize(); }
-                catch (e) { global.logError(`[${UUID}] settings finalize failed: ${e}`); }
-                this.settings = null;
-            }
-        }
+        attempt("deferred saves", () => this._cancelDeferredSaves());
+        attempt("adopted profiles", () => this._saveAdoptedProfiles());
+        attempt("panels", () => this._restoreAllPanels());
+        attempt("panel heights", () => this._panelHeightManager.flush());
+        attempt("diagnostics file", () => this._diagnosticsWriter.remove());
+        attempt("settings", () => this.settings?.finalize());
+        this.settings = null;
 
         global.log(`[${UUID}] disabled`);
     },
 
     _onSettingsChanged: function(this: AP.Controller): void {
         if (this._enabled) {
+            // Window corners never change a panel, so no panel pass is needed.
             this._syncWindowRounder();
-            this._syncAllPanels(true);
+            this._writeDiagnostics();
         }
     },
 
@@ -1078,7 +1104,7 @@ AdaptivePanel.prototype = {
             return; // Retry only after an explicit off/on toggle.
         try {
             if (!this._rounder) {
-                const Module = localModules?.windowRounder.api ?? require("./windowRounder");
+                const Module = localModules.windowRounder.api;
                 // Rounded corners never change a panel: refresh only the
                 // (debounced) diagnostics, not a whole sync pass per frame.
                 this._rounder = new Module.WindowRounder(() => this._writeDiagnostics());
@@ -1444,9 +1470,10 @@ AdaptivePanel.prototype = {
     },
 
     _writeDiagnostics: function(this: AP.Controller): void {
-        if (!this._enabled)
+        // The state file only stands in for a missing D-Bus endpoint.
+        if (!this._enabled || this._diagnosticsBus)
             return;
-        this._diagnosticsWriter.schedule(() => this._buildDiagnosticsJson(!this._diagnosticsBus));
+        this._diagnosticsWriter.schedule(() => this._buildDiagnosticsJson());
     },
 
     _exportDiagnostics: function(this: AP.Controller): void {
@@ -1466,19 +1493,18 @@ AdaptivePanel.prototype = {
         }
     },
 
-    _buildDiagnosticsJson: function(this: AP.Controller, detailed = true): string | null {
+    _buildDiagnosticsJson: function(this: AP.Controller): string | null {
         if (!this._enabled)
             return null;
 
         let panels = [];
         for (let state of this._panelStates.values()) {
             if (state.diagnostics)
-                panels.push(detailed ? { ...state.diagnostics, applicationRadiusLimit: this._styleEngine.applicationRadiusLimit(state.panelId) }
-                    : state.diagnostics);
+                panels.push({ ...state.diagnostics, applicationRadiusLimit: this._styleEngine.applicationRadiusLimit(state.panelId) });
         }
         panels.sort((a, b) => String(a.panelId).localeCompare(String(b.panelId)));
 
-        const panelEditDnd = detailed ? this._getTargetPanels(false).map(panel => CinnamonAdapter.getPanelDndDiagnostics(panel)) : undefined;
+        const panelEditDnd = this._getTargetPanels(false).map(panel => CinnamonAdapter.getPanelDndDiagnostics(panel));
         const ownership = this._panelOwnership.snapshot();
         const interaction = this._nativeInteractionCoordinator.snapshot();
         const panelRuntime = this._panelRuntimeObserver.snapshot();
@@ -1502,7 +1528,7 @@ AdaptivePanel.prototype = {
 
         let payload = {
             version: this.metadata.version || "unknown",
-            diagnosticsMode: detailed ? "detailed" : "live",
+            diagnosticsMode: "detailed",
             updateMode: {
                 mode: "event-driven",
                 periodicPolling: false,
@@ -1558,7 +1584,7 @@ AdaptivePanel.prototype = {
                 windowCornersSkipMaximized: !!this.windowCornersSkipMaximized,
                 windowCornersSkipTiled: !!this.windowCornersSkipTiled
             },
-            windowCorners: this._rounder ? this._rounder.getDiagnostics(detailed) : {
+            windowCorners: this._rounder ? this._rounder.getDiagnostics() : {
                 enabled: !!this.windowCornersEnabled,
                 status: this._rounderError ? "unavailable" : "disabled",
                 error: this._rounderError

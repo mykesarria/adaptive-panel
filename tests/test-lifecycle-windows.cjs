@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
+const asModule = require('./as-module.cjs');
 const project=path.join(__dirname,'..');
 const source=process.env.AP_LIFECYCLE_WINDOW_TRACKER_SOURCE || path.join(project,'src/windowTracker.ts');
 function load(name){
     const filename=name==='windowTracker'?source:path.join(project,'src',name+'.ts');
     const module={exports:{}};
     const code=ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText;
-    vm.runInNewContext(code,{module,require:name=>load(name.replace(/^\.\//,'')),imports:{gi:{Meta:{WindowType:{NORMAL:0,DIALOG:1,MODAL_DIALOG:2,UTILITY:3}}}}},{filename});
+    vm.runInNewContext(asModule(code),{module,require:name=>load(name.replace(/^\.\//,'')),imports:{gi:{Meta:{WindowType:{NORMAL:0,DIALOG:1,MODAL_DIALOG:2,UTILITY:3}}}}},{filename});
     return module.exports;
 }
 class Window{

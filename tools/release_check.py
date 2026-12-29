@@ -86,7 +86,7 @@ def source_check() -> None:
     build = (ROOT / 'tools' / 'build.cjs').read_text(encoding='utf-8')
     base_version = extract_one(r"baseVersion:\s*'([^']+)'", build, 'tools/build.cjs baseVersion')
     roadmap = (ROOT / 'docs' / 'PUBLICATION-ROADMAP.md').read_text(encoding='utf-8')
-    roadmap_version = extract_one(r'^Baseline atual:\s*\*\*([^*]+)\*\*$', roadmap, 'roadmap baseline')
+    roadmap_version = extract_one(r'^Current version:\s*\*\*([^*]+)\*\*$', roadmap, 'roadmap version')
 
     markers = {
         'package-lock.json version': lock_versions[0],
@@ -94,9 +94,9 @@ def source_check() -> None:
         'resources/metadata.json version': str(metadata.get('version', '')),
         'resources/install.sh VERSION': installer_version,
         'CHANGELOG latest version': changelog_version,
-        'PUBLICATION-ROADMAP baseline': roadmap_version,
+        'PUBLICATION-ROADMAP version': roadmap_version,
     }
-    for doc_name in ('README.md', 'README.pt-BR.md', 'docs/README-INSTALACAO.md', 'docs/API-REFERENCES.md', 'docs/TESTES.md'):
+    for doc_name in ('README.md', 'README.pt-BR.md', 'docs/INSTALL.md', 'docs/API-REFERENCES.md', 'docs/TESTING.md'):
         doc = (ROOT / doc_name).read_text(encoding='utf-8')
         markers[f'{doc_name} heading'] = extract_one(
             r'^# Adaptive Panel ([^\s]+)', doc, f'{doc_name} version heading'

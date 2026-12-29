@@ -129,5 +129,3 @@ var api = {
     DIRTY_ALL,
     UpdateScheduler
 };
-if (typeof module !== "undefined")
-    module.exports = api;

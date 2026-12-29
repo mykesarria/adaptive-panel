@@ -7,9 +7,9 @@ const GObject = imports.gi.GObject;
 const Mainloop = imports.mainloop;
 const GLib = imports.gi.GLib;
 
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
-const WindowRounder = localModules?.windowRounder.api ?? require("./windowRounder");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
+const WindowRounder = localModules.windowRounder.api;
 
 interface WindowIndicatorRecord {
     panelId: string;
@@ -2507,5 +2507,3 @@ class StyleEngine implements AP.StyleEngineInstance {
 }
 
 var api = { StyleEngine, itemBackgroundRect } satisfies AP.StyleEngineModule;
-if (typeof module !== "undefined")
-    module.exports = api;

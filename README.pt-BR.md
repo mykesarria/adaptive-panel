@@ -1,39 +1,81 @@
 # Adaptive Panel 3.6.1
 
-Adaptive Panel é uma extensão event-driven para Cinnamon com perfis por painel, opacidade, geometria, painel flutuante, cantos arredondados e comportamentos adaptativos, preservando a soberania do Cinnamon durante interações nativas.
+Dê a cada painel do Cinnamon sua própria aparência e tamanho: transparência que reage às janelas, docks flutuantes, cantos arredondados, bordas, gradientes, indicadores de janelas e mais. Tudo o que você não ativar continua como o Cinnamon e o seu tema definem.
 
-## 3.6.1 — Correções e atualizações mais leves
+[Read in English](README.md)
 
-- Um painel novo não começa mais com a aparência de um painel removido. Os valores salvos ficam guardados e voltam quando você religa a personalização.
-- Uma notificação aparece quando as configurações salvas não podem ser lidas. O arquivo não é alterado.
-- Os botões da Lista de janelas clássica usam a cor do tema quando têm fundo arredondado e indicadores desligados.
-- Um dock ajustado ao conteúdo agora encolhe quando um applet do centro diminui.
-- Um painel movido durante o modo de edição assume o tamanho certo na hora, sem cobrir o vizinho.
-- No Wayland, um dock flutuante volta a se esconder quando o mouse sai pelo vão junto à borda da tela.
-- “Abrir gerenciador de Processos” funciona no Linux Mint 27, com o novo monitor do sistema, o Superlight.
-- **Mais leve:** num painel real, a atualização mais comum leva cerca de 40% menos tempo.
+![Configurações do Adaptive Panel ao lado de um painel personalizado](spices-assets/screenshot.png)
 
-Detalhes em `CHANGELOG.md` e em `docs/audits/AUDITORIA-CODIGO-3.6.0.md`.
+## O que ela faz
 
-## 3.6.0 — Linux Mint 27 e docks estáveis
+- **Opacidade:** escolha a transparência do painel e deixe-o mais sólido quando uma janela encosta nele, quando há uma janela maximizada ou quando a janela em foco encosta nele.
+- **Tamanho e posição:** espessura, comprimento, alinhamento e painel flutuante, com um vão até a borda da tela. **Ajustar ao conteúdo** cria um dock centralizado que cresce e encolhe com os applets.
+- **Estilo:** cor de fundo ou gradiente, borda, cantos arredondados e sombra.
+- **Lista de janelas:** sete estilos de indicador para janelas em foco e abertas, efeitos ao passar o mouse e fundos arredondados nos botões, na Lista de janelas e na Lista de janelas agrupadas.
+- **Janelas maximizadas:** o painel pode voltar à borda da tela ou ao comprimento total enquanto houver uma janela maximizada.
+- **Cantos das janelas:** arredonde, se quiser, os cantos das janelas dos aplicativos.
 
-- **Linux Mint 27 / Cinnamon 6.8:** validado em Wayland numa máquina real com Cinnamon 6.8.7. O teste cobriu perfis, edição do painel, applets novos, Overview e Expo, gestos do touchpad, ocultação automática e inteligente, janelas maximizadas e em tela cheia, mudanças de posição e altura, persistência e a instalação. O "ajuste ao conteúdo" passou a contar a borda do painel, que o Cinnamon 6.8.5+ desconta do espaço dos applets.
-- **Ajustar ao conteúdo agora é estável.** É o modo para montar um painel estilo dock, centralizado e do tamanho dos applets. Ele foi verificado quadro a quadro: o comprimento acompanha applets inseridos, removidos ou que mudam de largura em até 3 quadros, sem o painel sair do lugar, inclusive com ocultação automática e inteligente. Um dock vazio continua visível como um quadrado clicável e, no modo de edição, cresce para receber applets.
-- **Mais leve em PCs fracos:** arrastar ou redimensionar uma janela não dispara mais uma sincronização do painel a cada quadro; o painel só é reavaliado quando a janela começa ou deixa de encostar nele. Num i3-7100U, o custo extra da extensão ao arrastar caiu de cerca de 10 para menos de 2 pontos de um núcleo.
-- As mensagens do instalador e do diagnóstico não mandam mais reiniciar o Cinnamon, o que no Wayland encerra a sessão.
+Cada painel tem seu próprio perfil, em qualquer lado de qualquer monitor. Os cantos das janelas e o atalho no menu do painel valem para toda a área de trabalho.
 
-Detalhes em `CHANGELOG.md` e em `docs/audits/AUDITORIA-MINT-27-WAYLAND-6.8.7.md`.
+## Instalar
 
-## Indicadores de janelas
+Abra **Configurações do sistema → Extensões → Download**, procure **Adaptive Panel**, instale e ative na aba **Gerenciamento**.
 
-Na aba **Estilo**, cada perfil de painel pode ativar indicadores personalizados para a Lista de janelas e a Lista de janelas agrupadas. O padrão permanece **desativado**, preservando integralmente o tema do Cinnamon. Quando ativado, foco e janela apenas aberta têm estilos, cores e opacidades independentes; a cor pode ser personalizada ou derivada do ícone do aplicativo. Há ainda espessura, comprimento e sete estilos: Bolinhas, Quadrados, Traços, Segmentado, Sólido, Ciliora e Metro. Os estilos funcionam também em painéis verticais e representam até quatro janelas de um grupo.
+Na primeira vez, só o painel principal é personalizado, com 75% de opacidade. Ative os outros painéis um a um nas configurações.
 
-## Plataformas
+Para compilar e instalar a partir deste repositório, veja [docs/INSTALL.md](docs/INSTALL.md) (em inglês).
 
-- Cinnamon 6.6.x / X11: validado.
-- Linux Mint 27 / Cinnamon 6.8.7 / Wayland: estável, validado em máquina real. Suspender e retomar ainda não foi testado.
-- Cinnamon 6.6.9 / Wayland: funciona, mas segue experimental, como o próprio Cinnamon classifica essa sessão.
-- Linux Mint 27 / Cinnamon 6.8.7 / X11: validado em máquina real. Suspender e retomar ainda não foi testado.
-- Cantos das janelas: estável em X11 e Wayland, desligado por padrão. Uma janela arredondada que muda o tempo todo, como um vídeo, pode dobrar o trabalho da placa de vídeo. Janelas paradas, ou escondidas atrás de uma maximizada ou em tela cheia, quase não custam nada.
+## Usar
 
-UUID público: `adaptive-panel@mykesarria`. Licença: GPL-3.0-or-later.
+1. Clique com o botão direito numa área vazia do painel e escolha **Personalizar painel**. O botão de engrenagem em **Configurações do sistema → Extensões** abre a mesma janela.
+2. Escolha o painel em **Painel selecionado** e ative **Personalização**.
+3. Mude o que quiser. As mudanças valem na hora.
+
+**Para ter um dock em dois cliques:** na aba **Estilo**, escolha **Preset visual → Dock flutuante** e clique em **Aplicar preset**.
+
+Bom saber:
+
+- Desligar **Personalização** devolve a aparência do Cinnamon e guarda seus valores para depois.
+- **Copiar de** copia as configurações de outro painel.
+- **Restaurar este painel** volta aos valores padrão.
+- O menu no canto superior direito da janela de configurações exporta e importa suas configurações.
+
+## Compatibilidade
+
+| Sistema | X11 | Wayland |
+| --- | --- | --- |
+| Cinnamon 6.8 (Linux Mint 27) | Compatível | Compatível |
+| Cinnamon 6.6 (Linux Mint 22.3, LMDE 7) | Compatível | Experimental, como no próprio Cinnamon |
+
+**Cantos das janelas** vem desligado. Uma janela arredondada que muda o tempo todo, como um vídeo, pode dobrar o trabalho da placa de vídeo. Janelas paradas, ou escondidas atrás de uma maximizada, quase não custam nada. Alguns aplicativos no Wayland já desenham seus próprios cantos; a extensão só consegue aumentá-los.
+
+## Solução de problemas
+
+- **O painel não mudou:** confira se **Personalização** está ativada para ele e se o painel certo está selecionado.
+- **As janelas ficam atrás do painel, ou sobra um vão:** veja **Comportamento → Sobreposição de janelas**.
+- **Uma notificação diz que as configurações não puderam ser lidas:** o arquivo está danificado. Os painéis ficam com a aparência do Cinnamon e o arquivo não é alterado. Desative a extensão, renomeie `~/.config/cinnamon/spices/adaptive-panel@mykesarria/adaptive-panel@mykesarria.json` e ative de novo: ela recomeça com os valores padrão. Se você tinha exportado suas configurações, importe-as em seguida.
+- **Algo ficou estranho depois de atualizar:** desative e ative a extensão. Se continuar, saia da sessão e entre de novo. No Wayland, reiniciar o Cinnamon encerra a sessão.
+- **"Abrir gerenciador de Processos" não aparece no menu do painel:** ele precisa do Superlight ou do GNOME System Monitor.
+
+## Relatar um problema
+
+Abra um relato no lugar onde você obteve a extensão, cite `adaptive-panel@mykesarria` e inclua:
+
+- a distribuição, a versão do Cinnamon (`cinnamon --version`) e se a sessão é X11 ou Wayland;
+- o que você fez, o que esperava e o que aconteceu, com uma captura de tela se possível;
+- as mensagens da extensão no **Looking Glass** (`Alt+F2`, digite `lg`, aba **Log**);
+- a saída deste comando, executado enquanto o problema aparece:
+
+```bash
+gdbus call --session --dest org.Cinnamon --object-path /org/Cinnamon/AdaptivePanel --method org.Cinnamon.AdaptivePanel.GetDiagnostics
+```
+
+Essa saída lista seus painéis, as configurações da extensão e, com os cantos das janelas ligados, os nomes dos aplicativos abertos. Leia antes de publicar.
+
+## Contribuir
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explica como compilar, testar e traduzir. [docs/](docs/README.md) lista a documentação técnica. Ambos em inglês.
+
+## Idiomas e licença
+
+Inglês, português do Brasil e espanhol, conforme o idioma do sistema. Licença: GPL-3.0-or-later. Os arquivos JavaScript são gerados a partir de TypeScript; o código-fonte está em <https://github.com/mykesarria/adaptive-panel>.

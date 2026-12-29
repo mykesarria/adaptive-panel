@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const ownership = require(path.resolve(__dirname, '../.build/panelOwnership.js'));
+const ownership = require('./as-module.cjs').load(path.resolve(__dirname, '../.build/panelOwnership.js'));
 
 const state = new ownership.PanelOwnership();
 assert.equal(state.authority, 'adaptive');

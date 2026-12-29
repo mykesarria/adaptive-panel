@@ -29,6 +29,24 @@ writes = []
 bridge._save = lambda: writes.append(copy.deepcopy(profile))
 bridge._load_selected_into_editor = lambda: None
 bridge._notify = lambda: None
+plain = copy.deepcopy(profile)
+profile['values'] = copy.deepcopy(defaults)
+assert not bridge.preset_discards_edits('dock'), 'Default values can be replaced without asking'
+bridge.apply_preset('dock')
+assert not bridge.preset_discards_edits('discreet'), 'Browsing presets must not ask each time'
+profile['values']['panelHeight'] = 57
+assert not bridge.preset_discards_edits('discreet'), 'Presets keep the thickness, so it is not lost'
+profile['values']['cornerRadius'] = 21
+assert bridge.preset_discards_edits('discreet') and bridge.preset_discards_edits('dock')
+assert not bridge.preset_discards_edits('system'), 'System keeps every value'
+bridge.doc = {'profiles': {'1': profile, '2': {'values': copy.deepcopy(profile['values'])}, '3': {'values': copy.deepcopy(defaults)}}}
+assert not bridge.copy_discards_edits('2'), 'Copying identical values loses nothing'
+assert bridge.copy_discards_edits('3')
+profile['values'] = copy.deepcopy(defaults)
+assert not bridge.copy_discards_edits('2')
+profile.clear()
+profile.update(plain)
+writes.clear()
 assert not bridge.apply_preset('unknown') and not writes
 assert bridge.apply_preset('dock') and profile['values']['edgeOffsetEnabled']
 assert bridge.apply_preset('discreet') and not profile['values']['edgeOffsetEnabled']

@@ -4,6 +4,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import sys
 import struct
@@ -65,6 +66,14 @@ def png_dimensions(path):
 icon_width, icon_height = png_dimensions(RUNTIME / 'icon.png')
 if icon_width != icon_height:
     fail('Spices icon must be square')
+
+for name in ('README.md', 'CHANGELOG.md'):
+    text = (SPICE / name).read_text(encoding='utf-8')
+    for target in re.findall(r'\]\(([^)\s]+)\)', text):
+        if not re.match(r'[a-z]+:|#', target) and not (SPICE / target).exists():
+            fail(f'{name} links to a file that the Spice does not have: {target}')
+    if 'repository-only' in text or re.search(r'\bdocs/', text):
+        fail(f'{name} still carries content that only makes sense in the source repository')
 
 po = RUNTIME / 'po'
 if not po.is_dir():

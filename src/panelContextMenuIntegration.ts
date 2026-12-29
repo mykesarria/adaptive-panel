@@ -4,9 +4,9 @@ const St = imports.gi.St;
 const Gtk = (imports.gi as { Gtk?: typeof imports.gi.Gtk }).Gtk;
 const GLib = imports.gi.GLib;
 const Util = imports.misc.util;
-const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports;
-const CinnamonAdapter: AP.CinnamonAdapterModule = localModules?.cinnamonAdapter.api ?? require("./cinnamonAdapter");
-const I18n: AP.I18nModule = localModules?.i18n.api ?? require("./i18n");
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
+const I18n: AP.I18nModule = localModules.i18n.api;
 const _ = I18n._;
 
 const MENU_POSITION_AFTER_NATIVE_SETTINGS = 1;
@@ -16,7 +16,8 @@ const SETTINGS_FALLBACK_ICON = "preferences-system-symbolic";
 const PROCESS_LABEL = _("Open Process Manager");
 const PROCESS_ICON = "utilities-system-monitor";
 // Linux Mint 27 replaced GNOME System Monitor with Superlight; earlier releases and LMDE ship the GNOME one.
-const PROCESS_COMMANDS = [["superlight", "--page=processes"], ["gnome-system-monitor"]];
+// No arguments: the program opens on the page the user left it on.
+const PROCESS_COMMANDS = ["superlight", "gnome-system-monitor"];
 
 function resolveSettingsIcon(): string {
     try {
@@ -96,7 +97,7 @@ class PanelContextMenuIntegration implements AP.PanelContextMenuIntegrationInsta
                 this._options.signals.connect(processItem, "destroy", () => { this._destroyedItems.add(processItem!); }, group);
                 this._options.signals.connect(processItem, "activate", () => {
                     const command = this._processManagerCommand();
-                    try { if (command) Util.spawn(command); }
+                    try { if (command) Util.spawn([command]); }
                     catch (e) { this._options.onError(`could not open the process manager from panel menu: ${String(e)}`); }
                 }, group);
                 const beforeLast = CinnamonAdapter.getPanelContextMenuInsertPositionBeforeLast(menu);
@@ -144,9 +145,9 @@ class PanelContextMenuIntegration implements AP.PanelContextMenuIntegrationInsta
             this.forget(key);
     }
 
-    private _processManagerCommand(): string[] | null {
+    private _processManagerCommand(): string | null {
         try {
-            return PROCESS_COMMANDS.find(command => !!GLib.find_program_in_path(command[0]!)) ?? null;
+            return PROCESS_COMMANDS.find(command => !!GLib.find_program_in_path(command)) ?? null;
         } catch (e) {
             return null;
         }
@@ -158,5 +159,3 @@ class PanelContextMenuIntegration implements AP.PanelContextMenuIntegrationInsta
 }
 
 var api = { PanelContextMenuIntegration };
-if (typeof module !== "undefined")
-    module.exports = api;

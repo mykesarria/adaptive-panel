@@ -4,6 +4,7 @@
 from pathlib import Path
 import hashlib
 import json
+import re
 import shutil
 import zipfile
 
@@ -37,12 +38,18 @@ def copy_runtime():
     shutil.copyfile(ASSETS / 'icon.png', target / 'icon.png')
 
 
+def spice_readme(text: str) -> str:
+    """The Spice has no docs/ folder and must not offer another place to install from."""
+    text = re.sub(r'<!-- repository-only -->\n.*?<!-- /repository-only -->\n\n?', '', text, flags=re.DOTALL)
+    return text.replace('](spices-assets/screenshot.png)', '](screenshot.png)')
+
+
 def write_metadata():
     (OUT / 'info.json').write_text(
         json.dumps({'author': AUTHOR}, indent=2) + '\n', encoding='utf-8'
     )
     shutil.copyfile(ASSETS / 'screenshot.png', OUT / 'screenshot.png')
-    shutil.copyfile(ROOT / 'README.md', OUT / 'README.md')
+    (OUT / 'README.md').write_text(spice_readme((ROOT / 'README.md').read_text(encoding='utf-8')), encoding='utf-8')
     shutil.copyfile(ROOT / 'CHANGELOG.md', OUT / 'CHANGELOG.md')
     shutil.copyfile(ROOT / 'LICENSE', OUT / 'LICENSE')
 

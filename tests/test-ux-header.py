@@ -11,7 +11,7 @@ source = Path(os.environ.get('AP_UX_EDITOR_SOURCE', root / 'resources/settingsPa
 tree = ast.parse(source.read_text())
 page = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'ScrollableSettingsPage')
 page.bases = []
-page.body = [node for node in page.body if isinstance(node, ast.FunctionDef) and node.name in ('_refresh_panel_header', '_confirm_reset', '_build_sections')]
+page.body = [node for node in page.body if isinstance(node, ast.FunctionDef) and node.name in ('_refresh_panel_header', '_confirm_replacement', '_on_preset_clicked', '_on_copy_clicked', '_build_sections')]
 
 
 class Widget:
@@ -112,8 +112,29 @@ if not os.environ.get('AP_UX_HEADER_CASE') or os.environ.get('AP_UX_HEADER_CASE'
     print('OK UX readonly: invalid/write-error profiles block controls and sections while global settings stay available')
 
 if os.environ.get('AP_UX_HEADER_CASE') != 'copy':
-    assert not editor._confirm_reset('Reset?', 'Keep current values unless confirmed')
+    assert not editor._confirm_replacement('Reset?', 'Keep current values unless confirmed', 'Reset')
     Dialog.response = -5
-    assert editor._confirm_reset('Reset?', 'Explicit confirmation still works')
+    assert editor._confirm_replacement('Reset?', 'Explicit confirmation still works', 'Reset')
     assert all(dialog.destroyed for dialog in dialogs)
+    actions = []
+    editor._run_profile_action = lambda action, *args: actions.append((action, *args))
+    editor._preset_combo = SimpleNamespace(get_active_id=lambda: 'dock')
+    editor._copy_combo = SimpleNamespace(get_active_id=lambda: '2')
+    custom = [True]
+    editor._bridge.apply_preset, editor._bridge.copy_from = 'preset', 'copy'
+    editor._bridge.preset_discards_edits = lambda name: custom[0] and name == 'dock'
+    editor._bridge.copy_discards_edits = lambda source: custom[0] and source == '2'
+    Dialog.response = -6
+    editor._on_preset_clicked(None)
+    editor._on_copy_clicked(None)
+    assert not actions, 'Cancel must keep the values the user edited'
+    Dialog.response = -5
+    editor._on_preset_clicked(None)
+    editor._on_copy_clicked(None)
+    assert actions == [('preset', 'dock'), ('copy', '2')]
+    custom[0], shown = False, len(dialogs)
+    editor._on_preset_clicked(None)
+    editor._on_copy_clicked(None)
+    assert len(actions) == 4 and len(dialogs) == shown, 'Nothing to lose means no question'
+    print('OK UX preset/copy: edited values are replaced only after confirmation')
     print('OK UX reset: Cancel is the default response and explicit Reset remains available')

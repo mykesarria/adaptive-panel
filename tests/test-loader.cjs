@@ -9,6 +9,8 @@ const assert = require('node:assert/strict');
 const folder = path.resolve(__dirname, '../dist/adaptive-panel@mykesarria');
 const nativeNames = ['mainloop', 'ui', 'meta', 'st', 'clutter', 'glib', 'cinnamon', 'gobject'];
 const loaded = new Map();
+const meta = {uuid: 'adaptive-panel@mykesarria'};
+const runtimeNames = fs.readdirSync(folder).filter(name => name.endsWith('.js')).map(name => name.slice(0, -3));
 const settings = class {
     bind() {}
     finalize() {}
@@ -40,9 +42,9 @@ function load(name) {
     const context = vm.createContext({imports, global: {logError: m=>{throw new Error(m);}}});
     const factory = vm.runInContext(`(function(require,exports,module,__meta,__dirname,__filename){'use strict';\n${js}\nreturn module.exports;})`, context, {filename: name + '.js'});
     const result = factory(p => {
-        assert.ok(['./windowPolicy', './windowRounder', './panelProfiles', './cinnamonAdapter', './diagnosticsWriter', './windowTracker', './updateScheduler', './geometryEngine', './panelOwnership', './strutWorkareaManager', './styleEngine', './panelHeightManager', './panelStateManager', './panelGeometryManager', './panelSyncCoordinator', './nativeInteractionCoordinator', './signalRegistry', './panelRuntimeObserver', './panelContextMenuIntegration', './nativeAutohideBridge', './i18n'].includes(p), 'Unexpected runtime dependency: ' + p);
+        assert.ok(p.startsWith('./') && runtimeNames.includes(p.slice(2)), 'Unexpected runtime dependency: ' + p);
         return load(p.slice(2));
-    }, exp, mod, {uuid: 'adaptive-panel@mykesarria'}, folder, name + '.js');
+    }, exp, mod, meta, folder, name + '.js');
     loaded.set(name, result);
     return result;
 }
@@ -51,28 +53,42 @@ for (const name of ['init','enable','disable']) assert.equal(typeof extension[na
 assert.equal(typeof extension.AdaptivePanel, 'function');
 extension.init({uuid: 'adaptive-panel@mykesarria'});
 extension.disable(); // initialized, not enabled; should be a safe no-op
-assert.equal(typeof load('windowPolicy').isFullyMaximized, 'function');
-assert.equal(typeof load('windowRounder').WindowRounder, 'function');
-assert.equal(typeof load('panelProfiles').defaultValues, 'function');
-assert.equal(typeof load('cinnamonAdapter').getPanels, 'function');
-assert.equal(typeof load('diagnosticsWriter').DiagnosticsWriter, 'function');
-assert.equal(typeof load('windowTracker').WindowTracker, 'function');
-assert.equal(typeof load('updateScheduler').UpdateScheduler, 'function');
-assert.equal(typeof load('geometryEngine').desiredPanelGeometry, 'function');
-assert.equal(typeof load('panelOwnership').PanelOwnership, 'function');
-assert.equal(typeof load('strutWorkareaManager').StrutWorkareaManager, 'function');
-assert.equal(typeof load('styleEngine').StyleEngine, 'function');
-assert.equal(typeof load('panelHeightManager').PanelHeightManager, 'function');
-assert.equal(typeof load('panelStateManager').PanelStateManager, 'function');
-assert.equal(typeof load('panelGeometryManager').PanelGeometryManager, 'function');
-assert.equal(typeof load('panelSyncCoordinator').PanelSyncCoordinator, 'function');
-assert.equal(typeof load('nativeInteractionCoordinator').NativeInteractionCoordinator, 'function');
-assert.equal(typeof load('signalRegistry').SignalRegistry, 'function');
-assert.equal(typeof load('panelRuntimeObserver').PanelRuntimeObserver, 'function');
-assert.equal(typeof load('panelContextMenuIntegration').PanelContextMenuIntegration, 'function');
-assert.equal(typeof load('nativeAutohideBridge').NativeAutohideBridge, 'function');
-assert.equal(typeof load('i18n')._, 'function');
-assert.equal(load('i18n')._('Opacity'), 'Opacity');
+assert.equal(typeof load('windowPolicy').api.isFullyMaximized, 'function');
+assert.equal(typeof load('windowRounder').api.WindowRounder, 'function');
+assert.equal(typeof load('panelProfiles').api.defaultValues, 'function');
+assert.equal(typeof load('cinnamonAdapter').api.getPanels, 'function');
+assert.equal(typeof load('diagnosticsWriter').api.DiagnosticsWriter, 'function');
+assert.equal(typeof load('windowTracker').api.WindowTracker, 'function');
+assert.equal(typeof load('updateScheduler').api.UpdateScheduler, 'function');
+assert.equal(typeof load('geometryEngine').api.desiredPanelGeometry, 'function');
+assert.equal(typeof load('panelOwnership').api.PanelOwnership, 'function');
+assert.equal(typeof load('strutWorkareaManager').api.StrutWorkareaManager, 'function');
+assert.equal(typeof load('styleEngine').api.StyleEngine, 'function');
+assert.equal(typeof load('panelHeightManager').api.PanelHeightManager, 'function');
+assert.equal(typeof load('panelStateManager').api.PanelStateManager, 'function');
+assert.equal(typeof load('panelGeometryManager').api.PanelGeometryManager, 'function');
+assert.equal(typeof load('panelSyncCoordinator').api.PanelSyncCoordinator, 'function');
+assert.equal(typeof load('nativeInteractionCoordinator').api.NativeInteractionCoordinator, 'function');
+assert.equal(typeof load('signalRegistry').api.SignalRegistry, 'function');
+assert.equal(typeof load('panelRuntimeObserver').api.PanelRuntimeObserver, 'function');
+assert.equal(typeof load('panelContextMenuIntegration').api.PanelContextMenuIntegration, 'function');
+assert.equal(typeof load('nativeAutohideBridge').api.NativeAutohideBridge, 'function');
+assert.equal(typeof load('i18n').api._, 'function');
+assert.equal(load('i18n').api._('Opacity'), 'Opacity');
+assert.deepEqual([...loaded.keys()].sort(), [...runtimeNames].sort(), 'every shipped module is loaded');
+// Cinnamon 6.8 deprecates both. Only the Cinnamon 6.6 fallback may use require().
+for (const name of runtimeNames) {
+    const code = fs.readFileSync(path.join(folder, name + '.js'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    assert.equal(code.match(/\brequire\s*\(/g)?.length ?? 0, name === 'extension' ? 1 : 0, `${name}.js: require() calls`);
+    assert.doesNotMatch(code, /\bmodule\.exports\b/, `${name}.js: module.exports`);
+}
+// Cinnamon 6.6 drops its module cache and builds new metadata on reload.
+const firstModules = new Map(loaded);
+loaded.clear();
+delete meta.imports;
+load('extension').init(meta);
+for (const [name, module] of firstModules)
+    assert.notEqual(load(name), module, `${name} is evaluated again after a reload`);
 console.log('OK Cinnamon-style loader: init/enable/disable and local modules exported; no Node require at runtime');
 
 const nativeModules = new Map();
