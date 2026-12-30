@@ -54,9 +54,11 @@ docs/archive/2026-12-17-desempenho-mint-27.md
 docs/archive/2026-12-22-codigo.md
 docs/archive/2026-12-23-cantos-e-wayland.md
 docs/archive/2026-12-28-mint-27-versao-final.md
+docs/archive/2026-12-30-tres-maquinas.md
 docs/archive/changelog-tecnico.md
 docs/archive/registro-de-testes.md
 docs/archive/roadmap-ate-a-3.6.1.md
+docs/images/styles.png
 package-lock.json
 package.json
 po/LINGUAS
@@ -70,6 +72,7 @@ resources/settings-schema.json
 resources/settingsPage.py
 resources/xappSettingsCompat.py
 spices-assets/icon.png
+spices-assets/icon.svg
 spices-assets/screenshot.png
 src/cinnamonAdapter.ts
 src/diagnosticsWriter.ts

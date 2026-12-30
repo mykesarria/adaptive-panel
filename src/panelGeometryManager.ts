@@ -403,6 +403,7 @@ class PanelGeometryManager implements AP.PanelGeometryManagerInstance {
             } catch (e) { }
             return 0;
         };
+        CinnamonAdapter.refreshContentSizes(panel);
         const zones = CinnamonAdapter.getPanelZones(panel);
         const first = natural(zones.start);
         const center = natural(zones.center);

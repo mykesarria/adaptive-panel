@@ -16,6 +16,7 @@ declare namespace AP {
         isDragging(): boolean;
         isPointerBusy(panelOnly?: boolean, ignorePanelMenu?: Gjs.Panel): boolean;
         getScrollArrowsLength(panel: Gjs.Panel, vertical: boolean, padding: number): number;
+        refreshContentSizes(panel: Gjs.Panel): void;
         syncPanelLayout(panel: Gjs.Panel, content: boolean, padding: number, desired?: () => Gjs.Rect | null, onContentLength?: () => void): void;
         restorePanelLayout(panel: Gjs.Panel | string): void;
         restoreAllPanelLayouts(): void;

@@ -25,7 +25,7 @@ The extension is written in TypeScript in `src/`. The build puts the JavaScript 
 | `po/` | Translations |
 | `tests/` | Automated tests |
 | `tools/` | Build, packaging and release checks |
-| `spices-assets/` | Icon and screenshot for Cinnamon Spices |
+| `spices-assets/` | Icon (`icon.png`, drawn from `icon.svg`) and screenshot for Cinnamon Spices |
 | `docs/` | Technical documentation |
 
 ## Change the code

@@ -26,7 +26,7 @@ All notable changes to Adaptive Panel are documented here. The project follows S
 - Keep the icons centred when a panel has a border. The border pushed the window list off centre by up to its own width, on Cinnamon 6.6 and, at thicknesses that the icons fill, on 6.8. It is now painted around the icons.
 - Do not import Python modules from the current folder in the installer and in `diagnose.sh`. A file named `json.py` in the folder they were started from, such as Downloads, would have been executed. Packages up to 3.6.0 have this flaw.
 - Say that an import file is invalid when it is nested too deeply, instead of doing nothing.
-- Bring back “Open Process Manager” in the panel menu on Linux Mint 27, which replaced GNOME System Monitor with Superlight. The shortcut opens Superlight on its Processes page and still uses GNOME System Monitor where Superlight is not installed.
+- Bring back “Open Process Manager” in the panel menu on Linux Mint 27, which replaced GNOME System Monitor with Superlight. The shortcut opens Superlight on the page used last and still uses GNOME System Monitor where Superlight is not installed.
 - Promote Window Corners from experimental to stable. It stays off by default. The evidence is in `docs/archive/2026-12-23-cantos-e-wayland.md`.
 - Classify Wayland as stable on Cinnamon 6.8, where Linux Mint declares it fully supported and the session lost its “(Experimental)” label. On Cinnamon 6.6 it stays experimental, as upstream labels it there.
 - Leave the straight edges of a rounded window untouched. The antialiasing was wider than one pixel and darkened the last row of pixels on all four sides by about 5%. It now follows the physical pixel, also on HiDPI.
@@ -41,6 +41,7 @@ All notable changes to Adaptive Panel are documented here. The project follows S
 - The installer now refuses a package without `nativeAutohideBridge.js`; before, it installed an extension that could not load.
 - Fix 1,259 documentation links that did not open on GitHub and add a check for broken links and local paths. See `docs/archive/2026-12-22-codigo.md`.
 - Load the extension's own files through Cinnamon's native importer and drop `module.exports`, which Cinnamon 6.8 deprecates. One `require()` remains, used only on Cinnamon 6.6, where the native importer would keep the old files in memory after an update.
+- Measure a hidden fit-to-content dock again when an applet lost a child. On Cinnamon 6.6, Clutter keeps the remembered size of a box when a child is removed while the panel is hidden, so a dock came back with the space of the closed window's button. The boxes of the applets now remember how many children they had at the last measurement, and ask for a new size only when the number changed. On Mint 22.3 the wrong length appeared in 6 of 6 tries before and in none of 6 after.
 
 ## [3.6.0] - 2026-12-17
 

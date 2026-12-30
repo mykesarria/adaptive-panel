@@ -531,6 +531,32 @@ function naturalLength(actor: Gjs.Actor | null | undefined, vertical: boolean): 
     return Math.max(0, Number(sizes?.[1]) || Number(sizes?.[0]) || 0);
 }
 
+const measuredChildCounts = new WeakMap<Gjs.Actor, number>();
+
+/**
+ * Clutter in Cinnamon 6.6 keeps the remembered size of a box when one of its
+ * children is removed while the panel is hidden, so a dock would be measured with
+ * the space of the removed button. Boxes whose children changed since the last
+ * measurement are asked to measure again. Never call this during an allocation.
+ */
+function refreshContentSizes(panel: Gjs.Panel): void {
+    const visit = (actor: Gjs.Actor | null | undefined, depth: number): void => {
+        const children = actor?.get_children?.();
+        if (!actor || !children)
+            return;
+        const previous = measuredChildCounts.get(actor);
+        measuredChildCounts.set(actor, children.length);
+        if (previous !== undefined && previous !== children.length)
+            actor.queue_relayout?.();
+        if (depth > 0) {
+            for (const child of children) visit(child, depth - 1);
+        }
+    };
+    const zones = getPanelZones(panel);
+    // Zone, applet, and the box that holds the buttons of the applet.
+    for (const zone of [zones.start, zones.center, zones.end]) visit(zone, 2);
+}
+
 /**
  * The window list of Cinnamon 6.8 shows scroll arrows while its buttons do not fit.
  * A dock that grows to fit loses them, so they only borrow its padding: counting
@@ -685,6 +711,7 @@ var api = {
     isDragging,
     isPointerBusy,
     getScrollArrowsLength,
+    refreshContentSizes,
     syncPanelLayout,
     restorePanelLayout,
     restoreAllPanelLayouts,

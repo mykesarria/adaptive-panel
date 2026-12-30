@@ -5657,6 +5657,27 @@ test('a hidden fit-to-content panel follows content that changes width without a
     assert.equal(e.actor.x,(1920-256)/2,'and stays centered');
     zone.emit('queue-relayout');e.ext.disable();assert.equal(e.sources.size,0,'no timer survives disable');assert.equal(e.errors.length,0);
 });
+test('a fit-to-content dock shrinks when an applet loses a button while the panel is hidden',()=>{
+    // Cinnamon 6.6: a removal below an unmapped zone does not invalidate the sizes Clutter remembers.
+    const e=environment();const zone=new Actor(),applet=new Actor(),list=new Actor(),empty=new Actor(),end=new Actor();
+    const buttons=[0,1,2,3,4].map(()=>new Actor());let remembered=null,relayouts=0;
+    list.children=[...buttons];applet.children=[list];zone.children=[applet];
+    list.queue_relayout=()=>{relayouts++;remembered=null;};
+    zone.get_preferred_width=()=>{remembered??=list.children.length*60;return [remembered,remembered];};
+    empty.get_preferred_width=()=>[0,0];end.get_preferred_width=()=>[0,0];
+    e.panel._leftBox=empty;e.panel._centerBox=zone;e.panel._rightBox=end;e.actor.children=[empty,zone,end];
+    e.ext.enable();setPanelPrefs(e,{customWidthEnabled:true,widthMode:'content',contentPadding:8,alignment:'center'});e.flush();settleGeometry(e);
+    assert.equal(e.actor.width,316);
+    e.settings.set_strv('panels-autohide',['1:true']);e.panel._hidden=true;e.flush();settleGeometry(e);
+    assert.equal(relayouts,0,'nothing is asked while the content is the same');
+    list.children=buttons.slice(1);
+    zone.emit('queue-relayout');settleHiddenContent(e);e.flush();
+    assert.equal(e.actor.width,256,'the space of the removed button is gone');
+    assert.equal(relayouts,1);
+    zone.emit('queue-relayout');settleHiddenContent(e);e.flush();
+    assert.equal(relayouts,1,'one request for each change, never a loop');
+    e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+});
 test('unchanged window contact avoids CSS construction and another geometry pass',()=>{
     const e=environment(),w=new Window();e.workspace.windows=[w];e.ext.enable();e.flush();
     const styles=e.ext._styleEngine,geometry=e.ext._panelGeometryManager;

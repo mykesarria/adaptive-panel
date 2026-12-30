@@ -1,0 +1,103 @@
+# 3.6.1 final em três computadores
+
+30/12/2026. Último teste antes do envio ao Cinnamon Spices. A primeira rodada não achou defeito novo na extensão. A verificação extra da ocultação achou um, já corrigido: veja [Ocultação](#ocultação).
+
+| Computador | Sistema | Sessão |
+|---|---|---|
+| Positivo Master A2100, i3-7100U, dois monitores | Linux Mint 27, Cinnamon 6.8.7 | X11 e Wayland |
+| AMD A10-9700, disco rígido | Linux Mint 22.3, Cinnamon 6.6.9 | X11 |
+| Dell Latitude 3440, dois monitores, uso diário | LMDE 7, Cinnamon 6.6.9 | X11 |
+
+## Resultado
+
+| Área | Mint 27 X11 | Mint 27 Wayland | Mint 22.3 X11 |
+|---|---|---|---|
+| Segundo monitor: desligar, religar, resolução, lado, principal, girar, espelhar | 28 de 28 | 28 de 28 | Um monitor só |
+| Uso prolongado | 12 min, 289 rodadas, sem falha | 12 min, 283 rodadas, sem falha | 8 min, 173 rodadas, sem falha |
+| Memória em 15 recargas e 50 janelas com cantos | Estabiliza | Estabiliza | Estabiliza |
+| Carregar, falhar ao ligar e ao desligar, arquivo danificado | Sem falha | Sem falha | Sem falha |
+| Uso do dock, mover, vertical, modo de edição, clique | Feito em 28/12 | 50 de 50 | 50 de 50 |
+| Janelas e áreas de trabalho | Feito em 28/12 | 36 de 40 | 40 de 40 |
+| Overview e Expo | Feito em 28/12 | 21 de 24 | 23 de 24 |
+| Trocar resolução, girar e apagar a tela | Na primeira linha | 10 de 10 | Não se aplica |
+| Arquivos danificados | Feito em 28/12 | Feito em 28/12 | 29, nenhum perdido |
+| Valores maliciosos | Feito em 28/12 | Feito em 28/12 | 24 de 24 |
+| Atualizar da 3.6.0 com o Cinnamon aberto, e voltar | Feito em 28/12 | Feito em 28/12 | Nada muda |
+| Temas, tela cheia, sombra das janelas | Feito em 28/12 | Feito em 28/12 | Sem falha |
+| Ligar e desligar 6 vezes, reiniciar o Cinnamon 3 vezes | Feito em 28/12 | Não se aplica | Sem diferença |
+
+No Dell, a versão final substituiu a de 23/12: mesmo layout, mesmas configurações, três ciclos de ligar e desligar sem diferença e log limpo.
+
+Instalar e desinstalar pelo código do próprio Cinnamon (`cinnamon.harvester`), a partir do zip do Spices, também funciona. A desinstalação não deixa arquivos.
+
+## As exceções da tabela
+
+- **Overview e Expo:** com o Overview aberto, o indicador da janela em foco só é atualizado quando ele fecha. O Cinnamon esconde os painéis enquanto o Overview está aberto, então isso não aparece na tela.
+- **Janelas em Wayland:** os quatro casos são o botão que pisca quando uma janela pede atenção. A extensão não mexe nessa classe; as duas leituras caem em fases diferentes do piscar.
+
+## Defeitos do Cinnamon, não da extensão
+
+Cada um foi repetido com a extensão desligada.
+
+- **Expo preso (6.6.9):** abrir e fechar o Expo várias vezes em menos de 0,1 s deixa bloqueios de teclado acumulados e pode prender o Expo na tela. Acontece sem nenhuma extensão. Só reiniciar o Cinnamon resolve.
+- **Avisos no log (6.6.9):** `g_hash_table_iter_next` ao maximizar ou usar tela cheia, e `MetaWindowActorX11 already disposed` ao fechar uma janela durante a troca de área de trabalho.
+- **Aviso no log (6.8.7, Wayland):** `clutter_actor_get_allocation_box` ao abrir janelas dentro do Overview.
+
+## Limite de uso
+
+Uma largura fixa menor que os ícones faz o conteúdo passar da borda do dock. Ele volta ao normal quando a largura aumenta, e o modo de ajuste ao conteúdo não tem esse problema.
+
+## Processador
+
+Mint 22.3, milissegundos por segundo do Cinnamon, desligada / ligada / com cantos:
+
+| Cena | Tempo |
+|---|---|
+| Área de trabalho parada | 1,4 / 1,3 / 5,3 |
+| Mouse sobre a área de trabalho | 72 / 70 / 66 |
+| Quatro trocas de foco por segundo | 116 / 147 / 168 |
+| Arrastar uma janela | 315 / 332 / 403 |
+| Mouse passeando no dock, com efeitos | 134 / 344 / 354 |
+
+O 5,3 da área de trabalho parada vem de uma das duas medições (9,7 e 1,0).
+
+## Cuidado com o método
+
+- Um applet que muda de largura, como um monitor de sistema, muda a largura do dock. Compare a folga em volta do conteúdo, não a largura.
+- Depois de testar o Expo muito rápido no 6.6, reinicie o Cinnamon. O estado preso contamina os testes seguintes.
+
+## Ocultação
+
+Verificação extra pedida antes do envio, no Mint 27 (Wayland, dois monitores) e no Mint 22.3 (X11). Script `hide.py`: oito combinações de borda e estilo, com 47 ou 48 verificações cada. Cobre ocultação automática e inteligente, entradas e saídas rápidas, menu aberto, atrasos, conteúdo que muda com o painel escondido, janela movida, maximizada, minimizada e em tela cheia, troca de área de trabalho, Overview, e ligar e desligar a extensão com o painel escondido.
+
+| | Mint 22.3 X11 | Mint 27 Wayland |
+|---|---|---|
+| Com a correção | 380 de 380 | 379 de 380 |
+| Uso prolongado, 4 min | 85 rodadas, sem falha, memória estável | 95 rodadas, sem falha, memória estável |
+
+**Defeito corrigido:** no Cinnamon 6.6, um dock em "ajuste ao conteúdo" voltava com o espaço de um botão a mais quando uma janela fechava com ele escondido e nenhuma outra ficava em foco. O Clutter guarda a medida antiga de uma caixa que perde um filho enquanto o painel está escondido. Antes, 6 de 6 tentativas erradas; depois, nenhuma. O teste novo em `test-extension.js` falhou antes da correção.
+
+**A falha que resta é do Cinnamon.** Na borda que divide dois monitores, um painel escondido deixa uma faixa de 1 px. Repetido com a extensão desligada:
+
+- com 44 px de espessura, o painel pode não reaparecer se o ponteiro parar exatamente na divisa (3 de 3 sem a extensão, 3 de 3 com ela; com 36, 40, 48 e 52 px não acontece);
+- sair e voltar à borda antes de a animação terminar pode não ser percebido (9 de 24 sem a extensão, 8 de 24 com ela).
+
+## Fluidez
+
+Quadro a quadro, extensão desligada / ligada. As três primeiras cenas do Mint 27 e as de esconder e do ponteiro no Mint 22.3 foram medidas com a correção; as outras, antes dela, em código que ela não toca. "Pausas" são intervalos acima de 25 ms no laço do Cinnamon, em duas rodadas de 3 a 5 s.
+
+| Cena | Mint 27: trabalho por quadro | Pausas | Mint 22.3: trabalho por quadro | Pausas |
+|---|---|---|---|---|
+| Esconder e mostrar, ponteiro sobre os ícones | 4,3 / 2,3 ms | 2 / 11 | 5,0 / 4,6 ms | 2 / 12 |
+| O mesmo, sem efeitos nos ícones | 4,3 / 3,0 ms | 4 / 6 | 5,1 / 4,6 ms | 4 / 6 |
+| Arrastar janela com ocultação inteligente | 1,9 / 1,9 ms | 0 / 0 | 4,8 / 4,8 ms | 1 / 3 |
+| Arrastar janela | 1,8 / 1,9 ms | 1 / 1 | 4,6 / 4,7 ms | 2 / 2 |
+| Redimensionar janela | 1,4 / 1,2 ms | 2 / 0 | 4,1 / 4,2 ms | 1 / 3 |
+| Abrir o menu | 6,7 / 6,9 ms | 11 / 11 | 23,5 / 24,2 ms | 66 / 67 |
+| Ponteiro passeando no dock | 3,7 / 2,3 ms | 4 / 6 | 5,6 / 4,4 ms | 5 / 29 |
+
+As pausas a mais, de 25 a 50 ms, vêm do realce e da animação do ícone sob o ponteiro. Quem quiser pode desligar esses efeitos nas configurações.
+
+Em repouso não há diferença: 25 ms por segundo nos dois casos no Mint 27; 6 desligada e 5 ligada no Mint 22.3. Ligar a extensão leva cerca de 45 ms no Mint 27 e 260 ms no Mint 22.3. A conta do comprimento do dock, com a correção, leva 0,07 e 0,19 ms.
+
+**Cuidado:** a cena de esconder precisa do dock no monitor da origem. Na primeira rodada do Mint 27 ele estava no outro e nunca apareceu; `flips.py` confere isso.

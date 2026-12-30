@@ -6,7 +6,7 @@ Give each Cinnamon panel its own look and size: transparency that reacts to wind
 [Leia em português](README.pt-BR.md)
 <!-- /repository-only -->
 
-![Adaptive Panel settings next to a customized panel](spices-assets/screenshot.png)
+![Six desktops with different panels, light and dark: floating docks with a bar on top, a floating taskbar, a side dock, a side panel and a gradient bar](spices-assets/screenshot.png)
 
 ## What it does
 
@@ -15,7 +15,12 @@ Give each Cinnamon panel its own look and size: transparency that reacts to wind
 - **Style:** background color or gradient, border, rounded corners and shadow.
 - **Window list:** seven indicator styles for focused and open windows, hover effects and rounded button backgrounds, for the Window List and the Grouped Window List.
 - **Maximized windows:** the panel can go back to the screen edge or to its full length while a window is maximized.
+- **Auto-hide:** works with Cinnamon's auto-hide and intelligent hide, also with a floating dock.
 - **Window corners:** optionally round the corners of application windows.
+
+<!-- repository-only -->
+![Eight panel styles with different shapes, colors and window indicators](docs/images/styles.png)
+<!-- /repository-only -->
 
 Each panel has its own profile, on any side of any monitor. The window corners option and the panel menu shortcut apply to the whole desktop.
 

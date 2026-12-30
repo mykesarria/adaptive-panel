@@ -11,12 +11,12 @@ Planned development and testing for the first public release are finished. From 
 - **Fit to content** and **Window corners** are stable. Window corners stays off by default.
 - Package for Cinnamon Spices, checked with the official `validate-spice`.
 - User and contributor documentation.
+- Source code published at <https://github.com/mykesarria/adaptive-panel>.
 
 ## To publish
 
-1. Publish the source repository, so that the address in the package opens.
-2. Copy `release/spices/adaptive-panel@mykesarria` to a branch of a fork of `linuxmint/cinnamon-spices-extensions` and run `./validate-spice adaptive-panel@mykesarria` there.
-3. Open the pull request. Say that the JavaScript is generated from TypeScript and link the source code as a reference for the reviewers.
+1. Copy `release/spices/adaptive-panel@mykesarria` to a branch of a fork of `linuxmint/cinnamon-spices-extensions` and run `./validate-spice adaptive-panel@mykesarria` there.
+2. Open the pull request. Say that the JavaScript is generated from TypeScript and link the source code as a reference for the reviewers.
 
 ## Known limits
 

@@ -22,6 +22,7 @@ The project follows [Semantic Versioning](https://semver.org).
 
 - A new panel started with the look of a removed one.
 - A dock that fits its content did not shrink when a centered applet got smaller, and grew too far for a moment on Linux Mint 27.
+- On Cinnamon 6.6, a hidden dock that fits its content came back too long when a window had closed in the meantime.
 - A panel moved in panel edit mode kept the wrong size until edit mode ended.
 - On Wayland, a floating dock stayed visible after the pointer left through the gap at the screen edge.
 - Icons were off center on a panel with a border.

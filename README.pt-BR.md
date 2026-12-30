@@ -4,7 +4,7 @@ Dê a cada painel do Cinnamon sua própria aparência e tamanho: transparência 
 
 [Read in English](README.md)
 
-![Configurações do Adaptive Panel ao lado de um painel personalizado](spices-assets/screenshot.png)
+![Seis áreas de trabalho com painéis diferentes, claros e escuros: docks flutuantes com barra superior, uma barra flutuante, um dock lateral, um painel lateral e uma barra com gradiente](spices-assets/screenshot.png)
 
 ## O que ela faz
 
@@ -13,7 +13,10 @@ Dê a cada painel do Cinnamon sua própria aparência e tamanho: transparência 
 - **Estilo:** cor de fundo ou gradiente, borda, cantos arredondados e sombra.
 - **Lista de janelas:** sete estilos de indicador para janelas em foco e abertas, efeitos ao passar o mouse e fundos arredondados nos botões, na Lista de janelas e na Lista de janelas agrupadas.
 - **Janelas maximizadas:** o painel pode voltar à borda da tela ou ao comprimento total enquanto houver uma janela maximizada.
+- **Ocultação:** funciona com a ocultação automática e a inteligente do Cinnamon, também com o dock flutuante.
 - **Cantos das janelas:** arredonde, se quiser, os cantos das janelas dos aplicativos.
+
+![Oito estilos de painel com formas, cores e indicadores de janelas diferentes](docs/images/styles.png)
 
 Cada painel tem seu próprio perfil, em qualquer lado de qualquer monitor. Os cantos das janelas e o atalho no menu do painel valem para toda a área de trabalho.
 
