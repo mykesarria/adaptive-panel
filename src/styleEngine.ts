@@ -36,6 +36,7 @@ interface WindowIndicatorRecord {
     animatedIconBox?: Gjs.Actor | null;
     away?: boolean;
     animationTarget?: { x: number; y: number };
+    iconCenter?: [number, number];
 }
 
 interface PanelAppletStyleRecord {
@@ -229,6 +230,7 @@ class StyleEngine implements AP.StyleEngineInstance {
     private _zoneSpans = new Map<string, ZoneSpanRecord[]>();
     private _iconColors = new Map<string, Gjs.Rgb | null>();
     private _animationResets = new Set<string>();
+    private _iconReturns = new Map<string, number>();
     private _nativeColors = new WeakMap<Gjs.ThemeNode, Map<string, { color: Gjs.Rgb; opacity: number }>>();
     private _unfinishedPanelId: string | null = null;
     private _layoutPanels = new Set<string>();
@@ -1619,6 +1621,7 @@ class StyleEngine implements AP.StyleEngineInstance {
     private _animateWindowIcons(record: WindowIndicatorRecord, entered: boolean): void {
         if (this._windowIndicators.get(record.actor) !== record || !this._windowItemAlive(record.actor)) return;
         const prefs = record.prefs;
+        this._cancelIconReturn(record.panelId);
         const type = prefs.appIconHoverAnimationType;
         const vertical = record.position === "left" || record.position === "right";
         const duration = type === "simple" ? 160 : type === "ripple" ? 130 : 100;
@@ -1666,6 +1669,34 @@ class StyleEngine implements AP.StyleEngineInstance {
         }
     }
 
+    // Between two buttons the pointer leaves one and enters the other, at times over
+    // a gap of some pixels. Sending the icons home for that instant
+    // doubles the work and makes them shake.
+    private _returnWindowIcons(record: WindowIndicatorRecord, event?: { get_related?(): Gjs.Actor | null }): void {
+        let staysInPanel = false;
+        try {
+            const panel = this._backgroundPanels.get(record.panelId)?.actor;
+            for (let actor = event?.get_related?.() || null; panel && actor && !staysInPanel; actor = actor.get_parent?.() || null)
+                staysInPanel = actor === panel;
+        } catch (e) { }
+        if (!staysInPanel || !record.prefs.appIconHoverAnimationEnabled) {
+            this._animateWindowIcons(record, false);
+            return;
+        }
+        this._cancelIconReturn(record.panelId);
+        this._iconReturns.set(record.panelId, Mainloop.timeout_add(100, () => {
+            this._iconReturns.delete(record.panelId);
+            this._animateWindowIcons(record, false);
+            return false;
+        }));
+    }
+
+    private _cancelIconReturn(panelId: string): void {
+        const source = this._iconReturns.get(panelId);
+        if (source) Mainloop.source_remove(source);
+        this._iconReturns.delete(panelId);
+    }
+
     private _setIconTranslation(record: WindowIndicatorRecord, x: number, y: number, duration: number,
         box = record.animatedIconBox): void {
         const target = record.animationTarget;
@@ -1704,7 +1735,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         if (!record.markers.length) return;
         const edge = prefs.windowIndicatorPosition === "auto" ? record.position : prefs.windowIndicatorPosition;
         if (axis === (edge === "left" || edge === "right" ? "y" : "x"))
-            this._allocateWindowMarkers(record, 0);
+            this._allocateWindowMarkers(record, 0, true);
     }
 
     private _indicatorColor(actor: Gjs.Actor, source: "custom" | "icon", value: unknown): Gjs.Rgb {
@@ -2227,7 +2258,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         this._allocateWindowMarkers(record, flags);
     }
 
-    private _allocateWindowMarkers(record: WindowIndicatorRecord, flags: number): void {
+    private _allocateWindowMarkers(record: WindowIndicatorRecord, flags: number, translationOnly = false): void {
         if (!this._windowItemAlive(record.actor) || !record.markers.length || record.markerLayouts.length !== record.markers.length) return;
         // Use native local allocations; transformed positions can re-enter stage layout.
         const allocated = record.actor.allocation;
@@ -2235,7 +2266,10 @@ class StyleEngine implements AP.StyleEngineInstance {
         const height = allocated ? allocated.y2 - allocated.y1 : record.actor.height;
         const position = record.prefs.windowIndicatorPosition === "auto" ? record.position : record.prefs.windowIndicatorPosition;
         const vertical = position === "left" || position === "right";
-        const center = this._localIconCenter(record.actor)[vertical ? 1 : 0];
+        const iconBox = this._windowIconBox(record.actor);
+        // Every frame of an icon in motion only shifts the centre measured at rest.
+        if (!translationOnly || !record.iconCenter) record.iconCenter = this._localIconCenter(record.actor, iconBox);
+        const center = record.iconCenter[vertical ? 1 : 0] + ((vertical ? iconBox?.translation_y : iconBox?.translation_x) || 0);
         const layouts = record.markerLayouts;
         let start = Infinity, end = -Infinity;
         for (const marker of layouts) {
@@ -2314,13 +2348,13 @@ class StyleEngine implements AP.StyleEngineInstance {
                 this._animateWindowIcons(record, true);
                 return false;
             });
-            record.leaveSignal = actor.connect("leave-event", () => {
+            record.leaveSignal = actor.connect("leave-event", (_actor: unknown, event: unknown) => {
                 if (this._windowIndicators.get(actor) !== record || !this._windowItemAlive(actor)) return false;
                 record.sawNativeHover = false;
                 if (!record.hovered) return false;
                 record.hovered = false;
                 this._layoutWindowIndicator(record, "hover");
-                this._animateWindowIcons(record, false);
+                this._returnWindowIcons(record, event as { get_related?(): Gjs.Actor | null } | undefined);
                 return false;
             });
             record.hoverSignal = actor.connect("notify::hover", () => {
@@ -2454,6 +2488,7 @@ class StyleEngine implements AP.StyleEngineInstance {
     }
 
     private _restoreWindowIndicators(panelId: string): void {
+        this._cancelIconReturn(panelId);
         for (const record of Array.from(this._windowIndicators.values())) {
             if (record.panelId === panelId)
                 this._restoreWindowIndicator(record);

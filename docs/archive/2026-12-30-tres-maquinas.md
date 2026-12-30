@@ -6,6 +6,7 @@
 |---|---|---|
 | Positivo Master A2100, i3-7100U, dois monitores | Linux Mint 27, Cinnamon 6.8.7 | X11 e Wayland |
 | AMD A10-9700, disco rígido | Linux Mint 22.3, Cinnamon 6.6.9 | X11 |
+| O mesmo AMD, só ocultação e fluidez | Linux Mint 27, Cinnamon 6.8.7 | X11 |
 | Dell Latitude 3440, dois monitores, uso diário | LMDE 7, Cinnamon 6.6.9 | X11 |
 
 ## Resultado
@@ -68,12 +69,12 @@ O 5,3 da área de trabalho parada vem de uma das duas medições (9,7 e 1,0).
 
 ## Ocultação
 
-Verificação extra pedida antes do envio, no Mint 27 (Wayland, dois monitores) e no Mint 22.3 (X11). Script `hide.py`: oito combinações de borda e estilo, com 47 ou 48 verificações cada. Cobre ocultação automática e inteligente, entradas e saídas rápidas, menu aberto, atrasos, conteúdo que muda com o painel escondido, janela movida, maximizada, minimizada e em tela cheia, troca de área de trabalho, Overview, e ligar e desligar a extensão com o painel escondido.
+Verificação extra pedida antes do envio, no Mint 27 (Wayland, dois monitores), no Mint 22.3 (X11) e no Mint 27 (X11, no AMD). Script `hide.py`: oito combinações de borda e estilo, com 47 ou 48 verificações cada. Cobre ocultação automática e inteligente, entradas e saídas rápidas, menu aberto, atrasos, conteúdo que muda com o painel escondido, janela movida, maximizada, minimizada e em tela cheia, troca de área de trabalho, Overview, e ligar e desligar a extensão com o painel escondido.
 
-| | Mint 22.3 X11 | Mint 27 Wayland |
-|---|---|---|
-| Com a correção | 380 de 380 | 379 de 380 |
-| Uso prolongado, 4 min | 85 rodadas, sem falha, memória estável | 95 rodadas, sem falha, memória estável |
+| | Mint 22.3 X11 | Mint 27 Wayland | Mint 27 X11 (AMD) |
+|---|---|---|---|
+| Com a correção | 380 de 380 | 379 de 380 | 380 de 380 |
+| Uso prolongado, 3 a 4 min | 85 rodadas, sem falha, memória estável | 95 rodadas, sem falha, memória estável | 67 rodadas, sem falha, memória estável |
 
 **Defeito corrigido:** no Cinnamon 6.6, um dock em "ajuste ao conteúdo" voltava com o espaço de um botão a mais quando uma janela fechava com ele escondido e nenhuma outra ficava em foco. O Clutter guarda a medida antiga de uma caixa que perde um filho enquanto o painel está escondido. Antes, 6 de 6 tentativas erradas; depois, nenhuma. O teste novo em `test-extension.js` falhou antes da correção.
 
@@ -96,8 +97,37 @@ Quadro a quadro, extensão desligada / ligada. As três primeiras cenas do Mint 
 | Abrir o menu | 6,7 / 6,9 ms | 11 / 11 | 23,5 / 24,2 ms | 66 / 67 |
 | Ponteiro passeando no dock | 3,7 / 2,3 ms | 4 / 6 | 5,6 / 4,4 ms | 5 / 29 |
 
-As pausas a mais, de 25 a 50 ms, vêm do realce e da animação do ícone sob o ponteiro. Quem quiser pode desligar esses efeitos nas configurações.
+As pausas a mais, de 25 a 50 ms, vêm do realce e da animação do ícone sob o ponteiro. Quem quiser pode desligar esses efeitos nas configurações. Elas foram reduzidas depois desta tabela: veja [Ponteiro sobre os ícones](#ponteiro-sobre-os-ícones).
 
 Em repouso não há diferença: 25 ms por segundo nos dois casos no Mint 27; 6 desligada e 5 ligada no Mint 22.3. Ligar a extensão leva cerca de 45 ms no Mint 27 e 260 ms no Mint 22.3. A conta do comprimento do dock, com a correção, leva 0,07 e 0,19 ms.
 
 **Cuidado:** a cena de esconder precisa do dock no monitor da origem. Na primeira rodada do Mint 27 ele estava no outro e nunca apareceu; `flips.py` confere isso.
+
+### Ponteiro sobre os ícones
+
+Medido no AMD com Mint 27 (X11). Duas causas, as duas na extensão:
+
+- ao passar de um botão para o vizinho, todos os ícones recebiam "volte" e "suba" no mesmo instante. No vão entre dois botões, eles chegavam a cair de 14 para 3,5 px e subiam de novo;
+- os indicadores mediam o botão inteiro a cada quadro da animação, embora só o deslocamento mudasse.
+
+Agora a volta espera 100 ms enquanto o ponteiro continua no painel, e os indicadores só somam o deslocamento.
+
+| Três passadas pelo dock, efeito Plank | Desligada | Antes | Depois |
+|---|---|---|---|
+| Pausas acima de 25 ms | 0 a 4 | 11 a 12 | 4 a 6 |
+| As mesmas, com cantos arredondados | - | 4 a 11 | 2 a 6 |
+| Menor altura do ícone no vão | - | 3,5 px | 13,1 px |
+
+As pausas que restam somam o trabalho do Cinnamon ao trocar o botão em destaque (5 a 12 ms) com o início da animação. A primeira versão da correção passava nos testes simulados, mas não no computador: no Cinnamon 6.8 o vão pertence à caixa de rolagem da lista, não à lista. O teste agora cobre esse caso.
+
+As outras cenas no mesmo computador, desligada / ligada, em duas rodadas:
+
+| Cena | Trabalho por quadro | Pausas |
+|---|---|---|
+| Esconder e mostrar | 3,1 / 3,6 ms | 0 / 8 |
+| Arrastar janela | 2,9 / 3,1 ms | 1 / 1 |
+| Arrastar janela com ocultação inteligente | 2,8 / 2,9 ms | 1 / 1 |
+| Redimensionar janela | 3,5 / 3,3 ms | 1 / 0 |
+| Abrir o menu | 9,0 / 8,5 ms | 11 / 11 |
+
+Arrastar, redimensionar e abrir o menu estão no nível do Cinnamon sem a extensão: não há o que ganhar neles pelo lado da extensão. As pausas ao esconder e mostrar variaram de 4 a 8 entre rodadas iguais.

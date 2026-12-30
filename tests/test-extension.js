@@ -5976,6 +5976,55 @@ test('unchanged rounded edge containers keep their CSS without triggering child 
     e.ext.disable();assert.equal(edges.leftChild.style,'color: red;');assert.equal(replacement.style,'color: green;');assert.equal(edges.left.style,'padding: 2px;');assert.equal(e.errors.length,0);
 });
 
+function hoverRow(values={}) {
+    const e=environment(),zone=new Actor({x:0,y:0,width:240,height:68}),items=[],icons=[],calls=[];e.actor.add_child(zone);e.panel._centerBox=zone;
+    for(let n=0;n<4;n++){
+        const item=new Actor({x:n*60,y:0,width:56,height:68,styleClass:'grouped-window-list-item-box'}),icon=new Actor({x:4,y:10,width:48,height:48});
+        item.add_child(icon);item._delegate={iconBox:icon,groupState:{metaWindows:[{}]}};zone.add_child(item);items.push(item);icons.push(icon);
+    }
+    e.ext.enable();setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorBackgroundRadius:28,appIconHoverAnimationEnabled:true,appIconHoverAnimationType:'plank',...values});e.flush();
+    icons.forEach((icon,n)=>{const ease=icon.ease.bind(icon);icon.ease=p=>{calls.push([n,p.translation_x,p.translation_y]);ease(p);};});
+    const shifts=()=>icons.map(icon=>[icon.translation_x,icon.translation_y]),later=ms=>{e.loop.now+=ms;for(const [i,s] of [...e.sources])if(!s.idle&&s.due<=e.loop.now){e.sources.delete(i);s.fn();}};
+    return {e,zone,items,icons,calls,shifts,later,to:actor=>({get_related:()=>actor})};
+}
+
+test('crossing to the next app button moves each icon once, straight to its new place',()=>{
+    const {e,items,icons,calls,shifts,to}=hoverRow();
+    items[2].emit('enter-event');const wanted=shifts();items[2].emit('leave-event');assert.deepEqual(shifts(),icons.map(()=>[0,0]));
+    items[1].emit('enter-event');calls.length=0;
+    items[1].emit('leave-event',to(icons[2]));items[2].emit('enter-event',to(icons[1]));
+    assert.deepEqual(shifts(),wanted);
+    assert.equal(calls.length,new Set(calls.map(call=>call[0])).size,`an icon was moved twice: ${JSON.stringify(calls)}`);
+    items[2].emit('leave-event');assert.deepEqual(shifts(),icons.map(()=>[0,0]));
+    e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+});
+
+test('icons wait in the gap between two app buttons and return when the pointer stays there',()=>{
+    const {e,zone,items,icons,calls,shifts,later,to}=hoverRow();
+    // Cinnamon 6.8 puts the list in a scroll view, and the gap belongs to that one.
+    const scrollView=new Actor({x:0,y:0,width:240,height:68});e.actor.add_child(scrollView);
+    items[1].emit('enter-event');const raised=shifts();calls.length=0;
+    for(const gap of [zone,scrollView,e.actor]){items[1].emit('leave-event',to(gap));assert.deepEqual(shifts(),raised,'the gap must not pull the icons back');items[1].emit('enter-event',to(gap));}
+    items[1].emit('leave-event',to(zone));
+    later(20);items[2].emit('enter-event',to(zone));later(500);assert.notEqual(icons[2].translation_y,0,'the pending return must not undo the next button');
+    items[2].emit('leave-event',to(zone));later(500);assert.deepEqual(shifts(),icons.map(()=>[0,0]));
+    for(const outside of [new Actor(),null]){items[1].emit('enter-event');items[1].emit('leave-event',to(outside));assert.deepEqual(shifts(),icons.map(()=>[0,0]),'leaving the panel returns at once');}
+    items[1].emit('enter-event');items[1].emit('leave-event',to(zone));
+    e.ext.disable();assert.equal(e.sources.size,0,'the pending return must not outlive the extension');assert.deepEqual(shifts(),icons.map(()=>[0,0]));assert.equal(e.errors.length,0);
+});
+
+test('an icon in motion carries its dots without measuring the button again',()=>{
+    const {e,items,icons}=hoverRow({windowIndicatorStyle:'dots',windowIndicatorOpenStyle:'dots'});
+    const record=e.ext._styleEngine._windowIndicators.get(items[1]);let boxes=[];
+    e.imports.gi.Clutter.ActorBox=class {};record.markers.forEach(marker=>{marker.allocate=box=>boxes.push(box.x1);});
+    icons[1].emit('allocation-changed');const rest=boxes.at(-1);
+    let reads=0;for(const actor of [icons[1],items[1]])actor._allocationOverride=()=>{reads++;return {x1:actor.x,y1:actor.y,x2:actor.x+actor.width,y2:actor.y+actor.height};};
+    icons[1].emit('allocation-changed');assert.equal(boxes.at(-1),rest);reads=0;boxes=[];
+    icons[1].translation_x=6;icons[1].emit('notify::translation-x');
+    assert.equal(boxes.at(-1),rest+6);assert.ok(reads<=1,`${reads} geometry reads for one frame of movement`);
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
+
 test('destroying a hovered app waits for native child destruction before resetting surviving icons',()=>{
     const e=environment(),zone=new Actor({width:180,height:68}),items=[],icons=[];e.actor.add_child(zone);e.panel._centerBox=zone;
     for(let n=0;n<3;n++){

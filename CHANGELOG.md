@@ -17,6 +17,7 @@ The project follows [Semantic Versioning](https://semver.org).
 - Opening, closing and minimizing windows, workspace switches and Overview take less work.
 - Rounded windows cost less, and nothing while they are hidden behind a maximized or fullscreen window.
 - Changing a window corner option no longer updates every panel.
+- Moving the pointer along the dock takes less work, and the icons no longer shake between two buttons.
 
 ### Fixed
 
