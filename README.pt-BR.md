@@ -72,6 +72,8 @@ gdbus call --session --dest org.Cinnamon --object-path /org/Cinnamon/AdaptivePan
 
 Essa saída lista seus painéis, as configurações da extensão e, com os cantos das janelas ligados, os nomes dos aplicativos abertos. Leia antes de publicar.
 
+Erros, dicas e ideias também são bem-vindos por e-mail: <mykesarria@gmail.com>.
+
 ## Contribuir
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explica como compilar, testar e traduzir. [docs/](docs/README.md) lista a documentação técnica. Ambos em inglês.

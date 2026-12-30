@@ -38,7 +38,9 @@ def install(home, account, extra_env=None, expected=0, script=INSTALLER, cwd=Non
     env_args = [f'HOME={home}']
     for key, value in (extra_env or {}).items():
         env_args.append(f'{key}={value}')
-    command = ['env', *env_args, 'bash', str(script)]
+    # The caller's XDG folders (GitHub runners set XDG_CONFIG_HOME) must not reach the installer: it would leave the temporary HOME.
+    clean = [arg for key in ('XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME') for arg in ('-u', key)]
+    command = ['env', *clean, *env_args, 'bash', str(script)]
     if os.geteuid() == 0:
         command = ['runuser', '-u', account.pw_name, '--'] + command
     return run(command, expected=expected, cwd=cwd)

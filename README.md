@@ -76,6 +76,8 @@ gdbus call --session --dest org.Cinnamon --object-path /org/Cinnamon/AdaptivePan
 
 That output lists your panels, the extension's settings and, when window corners are on, the names of the open applications. Read it before posting.
 
+Bugs, tips and ideas are also welcome by e-mail, in English or Portuguese: <mykesarria@gmail.com>.
+
 <!-- repository-only -->
 ## Contribute
 
