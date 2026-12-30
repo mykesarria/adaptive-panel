@@ -6013,6 +6013,31 @@ test('icons wait in the gap between two app buttons and return when the pointer 
     e.ext.disable();assert.equal(e.sources.size,0,'the pending return must not outlive the extension');assert.deepEqual(shifts(),icons.map(()=>[0,0]));assert.equal(e.errors.length,0);
 });
 
+test('the pointer over a pinned app without windows never rewrites the style of its button',()=>{
+    for(const radius of [0,28]){
+        const {e,items,later}=hoverRow({windowIndicatorBackgroundRadius:radius,appIconHoverHighlightEnabled:true,appIconHoverOpacity:40});
+        items[1]._delegate.groupState.metaWindows=[];e.ext._syncAllPanels(true);e.flush();
+        const drawing=e.ext._styleEngine._itemBackgrounds.get(items[1]),native=drawing.opacity,rest=items[1].style,writes=items[1].styleWrites;
+        items[1].emit('enter-event');assert.equal(Math.round(drawing.opacity),40,'the highlight is still painted');
+        items[1].emit('leave-event');later(500);assert.equal(drawing.opacity,native,'and goes away');
+        assert.equal(items[1].style,rest);assert.equal(items[1].styleWrites,writes,'St restyles the whole button for every write');
+        e.ext.disable();assert.equal(e.errors.length,0);
+    }
+});
+
+test('icons rise with native easing and still report the end of their return',()=>{
+    const {e,items,icons,calls}=hoverRow();
+    for(const icon of icons){
+        icon.durations=[];icon.save_easing_state=()=>{icon.saved=(icon.saved||0)+1;};icon.restore_easing_state=()=>{icon.saved--;};
+        icon.set_easing_duration=value=>icon.durations.push(value);icon.set_easing_mode=()=>{};icon.remove_transition=()=>{};
+    }
+    items[1].emit('enter-event');assert.equal(calls.length,0,'the wrapper of Cinnamon costs three times the native call');
+    assert.notEqual(icons[1].translation_y,0);assert.ok(icons.every(icon=>icon.saved===0));assert.deepEqual(icons[1].durations,[100]);
+    items[1].emit('leave-event');assert.deepEqual(icons.map(icon=>[icon.translation_x,icon.translation_y]),icons.map(()=>[0,0]));
+    assert.equal(e.ext._styleEngine._animatedIcons.size,0);
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
+
 test('an icon in motion carries its dots without measuring the button again',()=>{
     const {e,items,icons}=hoverRow({windowIndicatorStyle:'dots',windowIndicatorOpenStyle:'dots'});
     const record=e.ext._styleEngine._windowIndicators.get(items[1]);let boxes=[];

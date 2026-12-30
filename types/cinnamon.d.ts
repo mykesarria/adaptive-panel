@@ -70,6 +70,10 @@ declare namespace Gjs {
         get_transition?(property: string): unknown;
         remove_transition?(property: string): void;
         ease?(params: Record<string, unknown>): void;
+        save_easing_state?(): void;
+        restore_easing_state?(): void;
+        set_easing_duration?(milliseconds: number): void;
+        set_easing_mode?(mode: number | undefined): void;
         set_size(width: number, height: number): void;
         set_position(x: number, y: number): void;
         set_clip?(x: number, y: number, width: number, height: number): void;

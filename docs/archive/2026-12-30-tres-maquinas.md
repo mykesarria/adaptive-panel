@@ -132,6 +132,20 @@ No vão, a menor altura do ícone foi de 2,8 a 6,3 px para 13,0 px no Wayland (d
 
 A ocultação também foi repetida inteira com a versão final: 380 de 380 no Mint 22.3 e 379 de 380 no Wayland. A falha é a mesma da tabela em [Ocultação](#ocultação), na borda que divide os monitores. O log do Wayland tem um erro do Cinnamon no mesmo lugar, `panel is null` em `tooltips.js`: com o dock escondido na divisa, a dica de texto procura o painel no monitor vizinho. Já aparecia antes desta mudança e nada aparece na tela. Uso prolongado de 3 min sem falha nos dois.
 
+#### Segunda redução
+
+No Mint 22.3 ainda sobravam pausas. Medindo parte por parte a troca de botão, dois custos eram evitáveis:
+
+- o `ease()` do Cinnamon liga sinais que só a volta do ícone usa. A subida agora usa a animação nativa do Clutter: 3,1 para 1,5 ms por troca;
+- um aplicativo fixado, sem janelas, recebia o mesmo estilo escrito em outra ordem ao entrar e ao sair o ponteiro. O St refazia o botão inteiro por causa disso. O texto agora é sempre igual.
+
+| Três passadas, Mint 22.3 X11 (AMD), duas rodadas | Desligada | Antes | Depois |
+|---|---|---|---|
+| Pausas acima de 25 ms | 2 a 5 | 12 e 14 | 9 e 10 |
+| As mesmas, com cantos arredondados | - | 7 e 6 | 2 e 3 |
+
+"Antes" é a tabela anterior, medida de novo com o Cinnamon recém-reiniciado. Uma rodada foi descartada: na sessão que já tinha passado pela bateria anterior, até a extensão desligada tinha 13 pausas. O que resta é o próprio St recalculando o botão em destaque.
+
 As outras cenas no AMD com Mint 27, desligada / ligada, em duas rodadas:
 
 | Cena | Trabalho por quadro | Pausas |

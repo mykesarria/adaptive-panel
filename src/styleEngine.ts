@@ -1713,7 +1713,17 @@ class StyleEngine implements AP.StyleEngineInstance {
             record.animationTarget = undefined;
             this._animatedIcons.delete(record);
         };
-        if (box.ease)
+        if ((x || y) && box.save_easing_state && box.set_easing_duration && box.set_easing_mode && box.restore_easing_state) {
+            // Cinnamon's ease() adds signals that only the return needs, at three times the cost.
+            box.remove_transition?.("translation-x");
+            box.remove_transition?.("translation-y");
+            box.save_easing_state();
+            box.set_easing_duration(duration);
+            box.set_easing_mode(Clutter.AnimationMode?.EASE_OUT_QUAD);
+            box.translation_x = x;
+            box.translation_y = y;
+            box.restore_easing_state();
+        } else if (box.ease)
             box.ease({ translation_x: x, translation_y: y, duration,
                 mode: Clutter.AnimationMode?.EASE_OUT_QUAD, onComplete: complete });
         else {
@@ -2068,6 +2078,17 @@ class StyleEngine implements AP.StyleEngineInstance {
         return true;
     }
 
+    // St restyles a button and everything in it for any change of this text, so the
+    // same look must always give the same text, with or without the pointer.
+    private _windowItemStyle(record: WindowIndicatorRecord, background: string | null): string {
+        const { windowIndicatorsEnabled: indicators, windowIndicatorBackgroundRadius: radius } = record.prefs;
+        const extras: string[] = [];
+        if (indicators) extras.push("border-color: transparent; border-image: none; box-shadow: none; background-image: none;");
+        if (radius > 0 || (indicators && background)) extras.push(backgroundRadius(radius));
+        if (background) extras.push(`background-color: ${background};`);
+        return this._appendInlineStyle(record.originalStyle, extras.join("\n"));
+    }
+
     private _styleWindowItem(record: WindowIndicatorRecord, rgb: Gjs.Rgb, backgroundOpacity: unknown): void {
         if (!record.actor.set_style)
             return;
@@ -2075,18 +2096,12 @@ class StyleEngine implements AP.StyleEngineInstance {
         try { current = record.actor.get_style ? record.actor.get_style() : null; } catch (e) { }
         if (record.appliedStyle !== null && current !== record.appliedStyle)
             record.originalStyle = current === null ? null : current.replace(record.appliedStyle, () => record.originalStyle || "");
-        let base = record.originalStyle ? String(record.originalStyle).trim() : "";
-        if (base && !base.endsWith(";"))
-            base += ";";
         const customHover = record.hovered && record.prefs.appIconHoverHighlightEnabled;
         const color = customHover && record.prefs.appIconHoverColorSource === "custom" ? parseColor(record.prefs.appIconHoverColor) : rgb;
         const highlight = cssAlpha(customHover ? record.prefs.appIconHoverOpacity : clampPercent(backgroundOpacity, 0) + (record.hovered ? 14 : 0));
-        const radius = record.prefs.windowIndicatorsEnabled || record.prefs.windowIndicatorBackgroundRadius > 0
-            ? backgroundRadius(record.prefs.windowIndicatorBackgroundRadius) : "";
-        const border = record.prefs.windowIndicatorsEnabled ? "border-color: transparent; border-image: none; box-shadow: none; background-image: none; " : "";
         const painted = this._paintItemBackground(record.panelId, record.actor, record.prefs.windowIndicatorBackgroundRadius, color, Number(highlight) * 100, undefined, record.prefs.appIconHoverAnimationEnabled);
         const background = painted ? "transparent" : `rgba(${color.red}, ${color.green}, ${color.blue}, ${highlight})`;
-        const wanted = `${base}\n${border}background-color: ${background};${radius}`;
+        const wanted = this._windowItemStyle(record, background);
         if (current !== wanted) {
             try { record.actor.set_style(wanted); } catch (e) { }
         }
@@ -2121,11 +2136,7 @@ class StyleEngine implements AP.StyleEngineInstance {
             record.originalStyle = current === null ? null : current.replace(record.appliedStyle, () => record.originalStyle || "");
         const painted = this._paintItemBackground(record.panelId, record.actor, record.prefs.windowIndicatorBackgroundRadius,
             { red: 0, green: 0, blue: 0 }, 0, record.originalStyle, record.prefs.appIconHoverAnimationEnabled);
-        const extras: string[] = [];
-        if (suppressNativeBorder) extras.push("border-color: transparent; border-image: none; box-shadow: none; background-image: none;");
-        if (record.prefs.windowIndicatorBackgroundRadius > 0) extras.push(backgroundRadius(record.prefs.windowIndicatorBackgroundRadius));
-        if (painted) extras.push("background-color: transparent;");
-        const wanted = this._appendInlineStyle(record.originalStyle, extras.join("\n"));
+        const wanted = this._windowItemStyle(record, painted ? "transparent" : null);
         if (current !== wanted) record.actor.set_style?.(wanted);
         record.appliedStyle = wanted;
     }

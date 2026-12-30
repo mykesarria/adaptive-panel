@@ -25,7 +25,7 @@ class PanelGeometryManager implements AP.PanelGeometryManagerInstance {
     }
 
     requestRefresh(panel: Gjs.Panel, state: AP.PanelState): void {
-        // Direct set_position/set_size calls on Cinnamon.GenericContainer are not
+        // Direct set_position/set_size calls on the panel container are not
         // sufficient in every 6.6 allocation path. Ask the outer actor and, when
         // not editing, its zone containers to relayout/repaint explicitly.
         const zones = CinnamonAdapter.getPanelZones(panel);
