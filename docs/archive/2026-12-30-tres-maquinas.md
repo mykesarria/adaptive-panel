@@ -120,7 +120,19 @@ Agora a volta espera 100 ms enquanto o ponteiro continua no painel, e os indicad
 
 As pausas que restam somam o trabalho do Cinnamon ao trocar o botão em destaque (5 a 12 ms) com o início da animação. A primeira versão da correção passava nos testes simulados, mas não no computador: no Cinnamon 6.8 o vão pertence à caixa de rolagem da lista, não à lista. O teste agora cobre esse caso.
 
-As outras cenas no mesmo computador, desligada / ligada, em duas rodadas:
+A versão final repetida nos outros computadores. No Dell, só o painel de uso diário, sem abrir janelas:
+
+| Pausas acima de 25 ms em três passadas | Desligada | Antes | Depois |
+|---|---|---|---|
+| Mint 27 Wayland (Positivo) | 1 a 2 | 3 e 5 | 2 e 3 |
+| Mint 22.3 X11 (AMD) | 0 a 3 | 18 e 25 | 13 e 15 |
+| LMDE 7 X11 (Dell) | 1 | não medido | 0 |
+
+No vão, a menor altura do ícone foi de 2,8 a 6,3 px para 13,0 px no Wayland (de 14). No Mint 22.3 foi de 3,0 a 6,5 para 6,1 a 6,5 px (de 7).
+
+A ocultação também foi repetida inteira com a versão final: 380 de 380 no Mint 22.3 e 379 de 380 no Wayland. A falha é a mesma da tabela em [Ocultação](#ocultação), na borda que divide os monitores. O log do Wayland tem um erro do Cinnamon no mesmo lugar, `panel is null` em `tooltips.js`: com o dock escondido na divisa, a dica de texto procura o painel no monitor vizinho. Já aparecia antes desta mudança e nada aparece na tela. Uso prolongado de 3 min sem falha nos dois.
+
+As outras cenas no AMD com Mint 27, desligada / ligada, em duas rodadas:
 
 | Cena | Trabalho por quadro | Pausas |
 |---|---|---|
