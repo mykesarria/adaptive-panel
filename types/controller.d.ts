@@ -46,6 +46,8 @@ declare namespace AP {
         _refreshNativeThemeState(): void;
         _syncAllPanels(force: boolean, globalMask?: number, panelMasks?: Map<string, number> | null): void;
         _syncPendingPanels(mask: number): void;
+        _followNativeThickness(): void;
+        _appletsStillLoading(panelId: string, previous: Gjs.Rect | null, next: Gjs.Rect | null): boolean;
         _restorePanel(panel: Gjs.Panel | null, state: AP.PanelState | null | undefined): void;
         _restoreAllPanels(): void;
         _writeDiagnostics(): void;
@@ -80,6 +82,8 @@ declare namespace AP {
         _writingProfiles: boolean;
         _profilesUnsaved: boolean;
         _deferredSaveId: number;
+        _appletsSettledAt: number;
+        _contentReadings: Map<string, string>;
         _invalidProfiles: boolean;
         _configuredPanelIds: Set<string>;
         _panelStates: Map<string, AP.PanelState>;

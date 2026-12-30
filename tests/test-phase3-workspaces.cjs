@@ -128,7 +128,8 @@ test('workspace animation interruption restores queued profile geometry and the 
     e.setActors([first.actor,second.actor,unrelated.actor]);
     setPanelPrefs(e,{adaptiveFullPanelEnabled:false,edgeOffsetEnabled:true,edgeMargin:12,
         overlapControlEnabled:true,allowWindowOverlap:false});
-    assert.ok(state(e).strutActor);assert.equal(e.actor.y,1028);
+    const reservation=state(e).strutActor,reserved=()=>[state(e).strutActor===reservation,state(e).reservationPixels,reservation.is_destroyed()];
+    assert.ok(reservation);assert.equal(e.actor.y,1028);assert.deepEqual(reserved(),[true,52,false]);
     const wm=e.globalObj.window_manager,c=e.ext._nativeInteractionCoordinator;
     wm.emit('kill-switch-workspace');
     wm.emit('switch-workspace',0,1);
@@ -136,7 +137,7 @@ test('workspace animation interruption restores queued profile geometry and the 
     e.layout.emit('monitors-changed');
     setPanelPrefs(e,{edgeMargin:27});
     runTimeout(e,c.panelTopologySettleSourceId);
-    assert.equal(state(e).strutActor,null,'topology defers replacing its old reservation');
+    assert.deepEqual(reserved(),[true,52,false],'topology defers replacing its old reservation, and windows keep it until then');
     first.stop('x');e.flush();
     assert.equal(c.snapshot().workspaceSwitching,true,'the other axis still owns the panel');
     first.stop('y');e.flush();

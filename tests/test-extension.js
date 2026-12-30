@@ -231,7 +231,7 @@ function environment({ modernAllocation = false } = {}) {
     const written={};let writeCount=0;
     const availablePrograms=new Set(['gnome-system-monitor']);
     let sessionType='x11';
-    const GLib={get_home_dir:()=>'/home/test',get_user_runtime_dir:()=>'/tmp',build_filenamev:a=>a.join('/'),PRIORITY_DEFAULT:0,getenv:name=>name==='XDG_SESSION_TYPE'?sessionType:null,find_program_in_path:name=>availablePrograms.has(name)?`/usr/bin/${name}`:null,get_monotonic_time:()=>1234567};
+    const GLib={get_home_dir:()=>'/home/test',get_user_runtime_dir:()=>'/tmp',build_filenamev:a=>a.join('/'),PRIORITY_DEFAULT:0,getenv:name=>name==='XDG_SESSION_TYPE'?sessionType:null,find_program_in_path:name=>availablePrograms.has(name)?`/usr/bin/${name}`:null,get_monotonic_time:()=>1234567+loop.now*1000};
     class FakeGioFile {
         constructor(pathname){this.pathname=pathname;}
         replace_contents_async(contents,_etag,_backup,_flags,_cancellable,callback){writeCount++;written[this.pathname]=String(contents);callback(this,{ok:true});}
@@ -2614,6 +2614,89 @@ test('a native reveal that fires after its panel was removed never writes to the
     assert.equal(writes,0);assert.equal(e.errors.length,0);e.ext.disable();
 });
 
+// Every pending timer in order, as the main loop would run them.
+function runAll(e,each=()=>{}){for(let turn=0;e.sources.size;turn++){assert.ok(turn<200);const [id,source]=[...e.sources].sort((a,b)=>(a[1].idle?0:1)-(b[1].idle?0:1)||a[1].due-b[1].due||a[0]-b[0])[0];e.sources.delete(id);e.loop.now=Math.max(e.loop.now,source.due);if(source.fn())e.sources.set(id,{...source,due:e.loop.now+120});each();}}
+
+test('adding or removing another panel never drops the space reserved by the panels that stay',()=>{
+    const e=environment(),top=addPanel(e,{id:2,monitor:0,position:0,height:28});e.setPanels([e.panel,top]);e.ext.enable();e.ext._ensurePanelProfiles();
+    setPanelPrefs(e,{customWidthEnabled:true,widthMode:'fixed',widthPixels:600,edgeOffsetEnabled:true,edgeMargin:8});
+    setPanelEnabled(e,'2');setPanelPrefs(e,{customWidthEnabled:true,widthPercent:80},'2');runAll(e);
+    const before=helper(e).map(item=>item.actor),creates=e.ext._metrics.strutCreates,updates=e.ext._metrics.strutUpdates,rect={...state(e).lastDesiredGeometryRect};
+    assert.equal(before.length,2);
+    const kept=()=>{assert.deepEqual(helper(e).map(item=>item.actor),before,'maximized windows would jump behind the panels and back');assert.deepEqual({...state(e).lastDesiredGeometryRect},rect);};
+    for(const list of [['1:0:bottom','2:0:top','3:0:right'],['1:0:bottom','2:0:top']]){e.settings.set_strv('panels-enabled',list);kept();runAll(e,kept);kept();}
+    assert.equal(e.ext._metrics.strutCreates,creates);assert.equal(e.ext._metrics.strutUpdates,updates);
+    // The theme path rebuilds everything as well.
+    e.main.themeManager.emit('theme-set');runAll(e,kept);
+    e.ext.disable();assert.equal(helper(e).length,0);assert.equal(e.errors.length,0);assert.equal(e.sources.size,0);
+});
+
+test('a thickness chosen in Cinnamon reaches a floating dock in one step',()=>{
+    for(const custom of [true,false])for(const editing of [false,true]){
+        const e=environment();e.ext.enable();
+        setPanelPrefs(e,{customHeightEnabled:custom,panelHeight:40,customWidthEnabled:true,widthMode:'fixed',widthPixels:600,edgeOffsetEnabled:true,edgeMargin:8});runAll(e);e.settings.set_boolean('panel-edit-mode',editing);runAll(e);
+        const bottom=e.actor.y+e.actor.height;
+        for(const height of [58,44]){
+            const right=()=>{assert.equal(e.actor.height,height,'the old thickness must not come back');assert.equal(e.actor.y+e.actor.height,bottom);assert.equal(e.actor.width,600);};
+            const passes=e.ext._metrics.syncPasses,style=e.ext._metrics.styleWrites;
+            e.settings.set_strv('panels-height',[`1:${height}`]);right();
+            assert.deepEqual([e.ext._metrics.syncPasses,e.ext._metrics.styleWrites],[passes,style],'a slider moves many times per second: only the rectangle follows it');
+            runAll(e,right);right();if(!editing)assert.ok(e.ext._metrics.syncPasses>passes,'the rest follows when it stops');
+        }
+        e.settings.set_boolean('panel-edit-mode',false);runAll(e);e.ext.disable();assert.equal(e.errors.length,0);
+    }
+});
+
+test('a thickness slider of Cinnamon that returns to its first value keeps that value',()=>{
+    // The record of the height in place still has the first value while the slider moves.
+    for(const editing of [false,true])for(const steps of [[45,44],[60,52,44],[60,44,50,44]]){
+        const e=environment();e.ext.enable();setPanelPrefs(e,{customHeightEnabled:true,panelHeight:44});runAll(e);
+        e.settings.set_boolean('panel-edit-mode',editing);runAll(e);
+        for(const height of steps)e.settings.set_strv('panels-height',[`1:${height}`]);
+        const last=steps.at(-1);assert.equal(panelProfile(e).values.panelHeight,last);
+        runAll(e);e.settings.set_boolean('panel-edit-mode',false);runAll(e);
+        assert.deepEqual(e.settings.get_strv('panels-height'),[`1:${last}`]);assert.equal(panelProfile(e).values.panelHeight,last);assert.equal(e.actor.height,last);
+        e.ext.disable();assert.equal(e.errors.length,0);
+    }
+});
+
+test('a height of another panel never brings back the one that a profile just left',()=>{
+    const e=environment();e.ext.enable();setPanelPrefs(e,{customHeightEnabled:true,panelHeight:44});runAll(e);
+    setPanelPrefs(e,{panelHeight:60},'1',false);
+    e.settings.set_strv('panels-height',['1:44','2:30']);assert.equal(panelProfile(e).values.panelHeight,60,'only the entry of the other panel changed');
+    runAll(e);assert.ok(e.settings.get_strv('panels-height').includes('1:60'));e.ext.disable();assert.equal(e.errors.length,0);
+});
+
+test('the reserved band is in place when Cinnamon reads it, also when it is new or gets thinner',()=>{
+    // Cinnamon reads struts before the next layout pass: a band still waiting for it has its new
+    // size at its old position, so it touches no edge, or the wrong one, for one frame.
+    for(const modernAllocation of [false,true])for(const position of [0,1,2,3]){
+        const e=environment({modernAllocation});e.imports.gi.Clutter.ActorBox=class {};e.panel.panelPosition=position;const reads=[],update=e.main.layoutManager.updateChrome;
+        const add=e.main.layoutManager.addChrome;
+        e.main.layoutManager.addChrome=(actor,params)=>{const allocate=actor.allocate;actor.allocate=function(box,...flags){allocate?.call(this,box,...flags);this._allocationOverride=()=>({...box});};return add.call(e.main.layoutManager,actor,params);};
+        e.main.layoutManager.updateChrome=()=>{for(const {actor} of helper(e)){const box=actor.allocation;reads.push([box?[box.x1,box.y1,box.x2-box.x1,box.y2-box.y1]:null,[actor.x,actor.y,actor.width,actor.height]]);}return update();};
+        e.ext.enable();setPanelPrefs(e,{customWidthEnabled:true,widthMode:'fixed',widthPixels:600,edgeOffsetEnabled:true,edgeMargin:20});
+        for(const edgeMargin of [4,30])setPanelPrefs(e,{edgeMargin});
+        assert.ok(reads.length>=3);for(const [allocated,wanted] of reads)assert.deepEqual(allocated,wanted);
+        e.ext.disable();assert.equal(e.errors.length,0);
+    }
+});
+
+test('Cinnamon writing the thickness of a panel it is still creating never touches the other panels',()=>{
+    const e=environment(),top=addPanel(e,{id:2,monitor:0,position:0,height:28});e.setPanels([e.panel,top]);e.ext.enable();e.ext._ensurePanelProfiles();
+    for(const id of ['1','2']){setPanelEnabled(e,id);setPanelPrefs(e,{customHeightEnabled:true,panelHeight:56,customWidthEnabled:true,widthPercent:80,edgeOffsetEnabled:true,edgeMargin:8},id);}
+    runAll(e);const before=helper(e).map(item=>item.actor),rows=[...e.settings.values['panels-height']],journal=e.ext.nativePanelHeightsJson;assert.equal(before.length,2);
+    // PanelManager fills a new list while it loads panels, and each new panel stores its default thickness.
+    for(const [partial,editing] of [[[],false],[[e.panel],false],[[],true]]){
+        e.settings.set_boolean('panel-edit-mode',editing);e.setPanels(partial);e.settings.set_strv('panels-height',[...rows,'3:40']);
+        assert.deepEqual(helper(e).map(item=>item.actor),before);assert.ok(rows.every(row=>e.settings.values['panels-height'].includes(row)),'a thickness was given back to Cinnamon');
+        e.setPanels([e.panel,top]);e.settings.set_strv('panels-enabled',['1:0:bottom','2:0:top','3:0:right']);runAll(e);
+        assert.deepEqual(helper(e).map(item=>item.actor),before);assert.equal(e.ext.nativePanelHeightsJson,journal);e.settings.set_boolean('panel-edit-mode',false);
+        e.settings.set_strv('panels-height',rows);e.settings.set_strv('panels-enabled',['1:0:bottom','2:0:top']);runAll(e);
+    }
+    e.ext.disable();assert.equal(e.errors.length,0);assert.equal(e.sources.size,0);
+});
+
 test('2.16.1 disabling during panel topology settle releases ownership and timer',()=>{
     const e=environment();e.ext.enable();
     e.settings.set_strv('panels-enabled',['1:0:left']);
@@ -4357,6 +4440,41 @@ test('content remeasure waits for DND drop or cancellation and coalesces repeate
     e.ext.disable();assert.equal(e.sources.size,0);
 });
 
+test('a panel that Cinnamon moves under a held button while editing returns after the release',()=>{
+    for(const widthMode of ['fixed','content']){
+        const e=environment(),center=new Actor();center.get_preferred_width=()=>[580,580];e.panel._centerBox=center;
+        e.ext.enable();setPanelPrefs(e,{customWidthEnabled:true,widthMode,widthPixels:600,contentPadding:10,edgeOffsetEnabled:true,edgeMargin:8});runAll(e);
+        e.settings.set_boolean('panel-edit-mode',true);runAll(e);
+        const rect=()=>[e.actor.x,e.actor.y,e.actor.width,e.actor.height],before=rect();assert.equal(before[2],600);
+        const wait=ms=>{const end=e.loop.now+ms;for(let turn=0;turn<200;turn++){const next=[...e.sources].filter(([,s])=>s.idle||s.due<=end).sort((a,b)=>a[1].due-b[1].due||a[0]-b[0])[0];if(!next)break;e.sources.delete(next[0]);e.loop.now=Math.max(e.loop.now,next[1].due);if(next[1].fn())e.sources.set(next[0],{...next[1],due:e.loop.now+16});}e.loop.now=end;};
+        e.globalObj.get_pointer=()=>[before[0]+20,before[1]+20,256];
+        e.actor._allocationOverride=()=>({x1:e.actor.x,y1:e.actor.y,x2:e.actor.x+e.actor.width,y2:e.actor.y+e.actor.height});
+        e.actor.set_size(1920,40);e.actor.set_position(0,1040);e.actor.emit('allocation-changed');const native=rect();assert.notDeepEqual(native,before);
+        wait(300);assert.deepEqual(rect(),native,'nothing moves under a pressed button');
+        e.globalObj.get_pointer=()=>[900,500,0];wait(300);assert.deepEqual(rect(),before,widthMode);
+        e.settings.set_boolean('panel-edit-mode',false);e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+    }
+});
+
+test('a dock keeps its length while Cinnamon builds the applets again after one is dropped',()=>{
+    for(const vertical of [false,true]){
+        const e=environment(),center=new Actor();if(vertical)e.panel.panelPosition=2;let length=240;const axis=vertical?'height':'width';
+        center.get_preferred_width=center.get_preferred_height=()=>[length,length];e.panel._centerBox=center;
+        e.ext.enable();setPanelPrefs(e,{customWidthEnabled:true,widthMode:'content',contentPadding:10});runAll(e);e.settings.set_boolean('panel-edit-mode',true);runAll(e);
+        const seen=[],change=value=>{length=value;center.emit('allocation-changed');};
+        const until=end=>{for(let turn=0;turn<200;turn++){const next=[...e.sources].filter(([,s])=>s.idle||s.due<=end).sort((a,b)=>(a[1].idle?0:1)-(b[1].idle?0:1)||a[1].due-b[1].due||a[0]-b[0])[0];if(!next)break;e.sources.delete(next[0]);e.loop.now=Math.max(e.loop.now,next[1].due);if(next[1].fn())e.sources.set(next[0],{...next[1],due:e.loop.now+120});seen.push(e.actor[axis]);}e.loop.now=Math.max(e.loop.now,end);};
+        // Dropped: the window list goes away, comes back a little too long, and settles where it was.
+        const t=e.loop.now;e.settings.emit('changed::enabled-applets');change(60);until(t+650);change(264);until(t+780);change(240);until(t+3000);
+        assert.deepEqual([...new Set(seen)],[260],'the dock must not shrink and grow again');assert.equal(e.actor[axis],260);
+        // An applet that is really gone, or really new, still counts.
+        let now=e.loop.now;e.settings.emit('changed::enabled-applets');change(180);until(now+2000);assert.equal(e.actor[axis],200);
+        now=e.loop.now;e.settings.emit('changed::enabled-applets');change(300);until(now+500);assert.equal(e.actor[axis],320,'a longer content does not wait for the whole time');
+        // Nothing else waits: a closed window shortens the dock at once.
+        until(e.loop.now+3000);now=e.loop.now;change(200);until(now+200);assert.equal(e.actor[axis],220);
+        e.settings.set_boolean('panel-edit-mode',false);e.ext.disable();assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
+    }
+});
+
 test('content remeasure does not cross topology ownership or touch a replacement panel actor',()=>{
     const e=environment(),center=new Actor();let length=240;center.get_preferred_width=()=>[length,length];e.panel._centerBox=center;
     e.ext.enable();setPanelPrefs(e,{customWidthEnabled:true,widthMode:'content',contentPadding:10});
@@ -6025,17 +6143,21 @@ test('the pointer over a pinned app without windows never rewrites the style of 
     }
 });
 
-test('icons rise with native easing and still report the end of their return',()=>{
-    const {e,items,icons,calls}=hoverRow();
+test('icons rise and return with native easing and are released when the return is over',()=>{
+    const {e,items,icons,calls,later}=hoverRow();
     for(const icon of icons){
         icon.durations=[];icon.save_easing_state=()=>{icon.saved=(icon.saved||0)+1;};icon.restore_easing_state=()=>{icon.saved--;};
         icon.set_easing_duration=value=>icon.durations.push(value);icon.set_easing_mode=()=>{};icon.remove_transition=()=>{};
     }
     items[1].emit('enter-event');assert.equal(calls.length,0,'the wrapper of Cinnamon costs three times the native call');
     assert.notEqual(icons[1].translation_y,0);assert.ok(icons.every(icon=>icon.saved===0));assert.deepEqual(icons[1].durations,[100]);
-    items[1].emit('leave-event');assert.deepEqual(icons.map(icon=>[icon.translation_x,icon.translation_y]),icons.map(()=>[0,0]));
-    assert.equal(e.ext._styleEngine._animatedIcons.size,0);
-    e.ext.disable();assert.equal(e.errors.length,0);
+    const moving=e.ext._styleEngine._animatedIcons;
+    items[1].emit('leave-event');assert.equal(calls.length,0);assert.deepEqual(icons.map(icon=>[icon.translation_x,icon.translation_y]),icons.map(()=>[0,0]));
+    assert.ok(icons.every(icon=>icon.saved===0));assert.ok(moving.size>0,'still on their way');later(400);assert.equal(moving.size,0);
+    // A pointer that comes back during the return keeps the icons it raised again.
+    items[1].emit('enter-event');items[1].emit('leave-event');later(50);items[2].emit('enter-event');later(400);assert.ok(moving.size>0);assert.notEqual(icons[2].translation_y,0);
+    items[2].emit('leave-event');e.ext.disable();assert.deepEqual(icons.map(icon=>[icon.translation_x,icon.translation_y]),icons.map(()=>[0,0]));
+    assert.equal(moving.size,0);assert.equal(e.sources.size,0);assert.equal(e.errors.length,0);
 });
 
 test('an icon in motion carries its dots without measuring the button again',()=>{

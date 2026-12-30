@@ -61,6 +61,7 @@ const DIRTY_ALL = SchedulerModule.DIRTY_ALL;
 // buttons (the list keeps its size when it is full, so nothing else announces
 // them), but not the other decorations: a new panel mode or opacity brings its
 // own style pass.
+const APPLET_RELOAD_MS = 1200;
 const DIRTY_WINDOW_LAYOUT = DIRTY_WINDOWS | DIRTY_GEOMETRY | DIRTY_CONTENT_ALLOCATION | DIRTY_STRUT | DIRTY_DIAGNOSTICS;
 const DIRTY_GEOMETRY_RESERVATION = DIRTY_GEOMETRY | DIRTY_WINDOWS | DIRTY_STRUT | DIRTY_DIAGNOSTICS;
 const DIRTY_WINDOW_STYLE = DIRTY_WINDOWS | DIRTY_STYLE | DIRTY_DIAGNOSTICS;
@@ -164,8 +165,6 @@ AdaptivePanel.prototype = {
             watchExistingWindows: () => this._windowTracker.watchExistingWindows(),
             prepareTopologyChange: () => this._panelStateManager.prepareTopologyChange(),
             performRebuild: () => {
-                for (const state of this._panelStates.values())
-                    this._strutWorkareaManager.destroyReservation(state);
                 if (this._themeDirty)
                     this._refreshNativeThemeState();
                 this._updateScheduler.clearPending();
@@ -225,6 +224,8 @@ AdaptivePanel.prototype = {
         this._writingProfiles = false;
         this._profilesUnsaved = false;
         this._deferredSaveId = 0;
+        this._appletsSettledAt = 0;
+        this._contentReadings = new Map();
         this._invalidProfiles = false;
         this._configuredPanelIds = new Set();
 
@@ -363,9 +364,15 @@ AdaptivePanel.prototype = {
                     return true;
                 }
                 if (prefs.widthMode !== "content") return true;
+                const editingOnly = reasons.length === 1 && reasons[0] === "panel-edit";
+                const previous = { lastDesiredGeometry: state.lastDesiredGeometry, lastDesiredGeometryRect: state.lastDesiredGeometryRect,
+                    lastDesiredGeometryContext: state.lastDesiredGeometryContext };
                 // Read fresh natural sizes without changing native zones, height or struts.
                 if (this._panelGeometryManager.sync(panel, state, prefs, false, true)) {
-                    const editingOnly = reasons.length === 1 && reasons[0] === "panel-edit";
+                    if (editingOnly && this._appletsStillLoading(panelId, previous.lastDesiredGeometryRect, state.lastDesiredGeometryRect)) {
+                        Object.assign(state, previous);
+                        return false;
+                    }
                     if (editingOnly || !reasons.includes("panel-edit"))
                         this._panelGeometryManager.reassertCached(panel, state, editingOnly, true);
                 }
@@ -791,7 +798,12 @@ AdaptivePanel.prototype = {
                 return;
             // Cinnamon's thickness slider and the profile edit one value.
             this._adoptNativePanelHeights();
+            this._followNativeThickness();
             this._nativeInteractionCoordinator.scheduleRebuild("panels-height", 120);
+        });
+        this._signalRegistry.connect(global.settings, "changed::enabled-applets", () => {
+            this._contentReadings.clear();
+            this._appletsSettledAt = GLib.get_monotonic_time() / 1000 + APPLET_RELOAD_MS;
         });
         this._signalRegistry.connect(global.settings, "changed::panel-edit-mode", () => {
             this._panelRuntimeObserver.cancelGeometrySettles();
@@ -1147,6 +1159,27 @@ AdaptivePanel.prototype = {
         }
     },
 
+    /**
+     * Until the rebuild, the remembered rectangle would be the old one, and defending it
+     * moved the dock back and forth with every step of Cinnamon's slider. Only the rectangle
+     * follows at once: style and reserved space wait until the slider rests.
+     */
+    _followNativeThickness: function(this: AP.Controller): void {
+        // While Cinnamon creates a panel, it stores the default thickness of that one and
+        // its list lacks the others, so lengths that depend on them cannot be calculated.
+        if (this._syncing || CinnamonAdapter.isPointerBusy(true) ||
+            !Array.from(this._panelStates.keys()).every(panelId => this._getCurrentPanelById(panelId)))
+            return;
+        const panels = this._getTargetPanels(false);
+        for (const horizontal of [true, false]) {
+            for (const panel of panels) {
+                const state = this._panelStates.get(this._panelKey(panel));
+                if (this._isHorizontalPanel(panel) === horizontal && state?.geometryApplied && state.profile && panel.actor === state.actor)
+                    this._panelGeometryManager.sync(panel, state, state.profile.values, false);
+            }
+        }
+    },
+
     // A thickness slider moves many times per second, and every save waits for the disk.
     _deferSaves: function(this: AP.Controller): void {
         this._cancelDeferredSaves();
@@ -1401,6 +1434,22 @@ AdaptivePanel.prototype = {
             this._metrics.totalSyncMs += elapsed;
             this._metrics.worstSyncMs = Math.max(this._metrics.worstSyncMs, elapsed);
         }
+    },
+
+    /**
+     * Cinnamon destroys and builds again every applet whose place in the list changed. The
+     * window list needs up to 0.7 s for it, and a dock that follows its content would
+     * shrink, overshoot and return each time an applet is dropped. For a moment after such
+     * a change, a longer content counts once two readings agree, a shorter one not at all.
+     */
+    _appletsStillLoading: function(this: AP.Controller, panelId: string, previous: Gjs.Rect | null, next: Gjs.Rect | null): boolean {
+        const reading = next ? `${next.width}x${next.height}` : "";
+        const agrees = this._contentReadings.get(panelId) === reading;
+        this._contentReadings.set(panelId, reading);
+        if (!previous || !next || GLib.get_monotonic_time() / 1000 >= this._appletsSettledAt)
+            return false;
+        const change = next.width + next.height - previous.width - previous.height;
+        return change < 0 || (change > 0 && !agrees);
     },
 
     /** The requested work plus `mask`, instead of a complete pass. */

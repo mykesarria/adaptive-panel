@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
+const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
+
 /**
  * Owns the lifecycle of runtime PanelState objects and actor generations.
  *
@@ -58,8 +61,17 @@ class PanelStateManager implements AP.PanelStateManagerInstance {
         // records in case the extension is disabled before the rebuild.
         for (const state of this.states.values()) {
             this._options.cancelAutohideReconcile(state.panelId);
-            this._options.strutWorkareaManager.destroyReservation(state);
             const panel = this._options.getCurrentPanelById(state.panelId);
+            // A panel that stays on its edge keeps its place and its reserved space:
+            // without them maximized windows go behind it and back until the rebuild.
+            if (panel && state.geometryApplied && CinnamonAdapter.getCachedPanelGeometry(panel, state)) {
+                this._options.styleEngine.forgetStaleDecorations(panel, state);
+                state.lastStyle = null;
+                state.lastOpacity = null;
+                state.lastWindowState = null;
+                continue;
+            }
+            this._options.strutWorkareaManager.destroyReservation(state);
             if (!panel || panel.actor !== state.actor || state.actor?.is_finalized?.() || state.actor?.is_destroyed?.())
                 this._options.styleEngine.forgetState(state);
             else

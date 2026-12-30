@@ -18,6 +18,8 @@ The project follows [Semantic Versioning](https://semver.org).
 - Rounded windows cost less, and nothing while they are hidden behind a maximized or fullscreen window.
 - Changing a window corner option no longer updates every panel.
 - Moving the pointer along the dock takes less work, and the icons no longer shake between two buttons.
+- A floating dock follows Cinnamon's own thickness slider without jumping up and down.
+- Adding, removing or resizing a panel no longer makes maximized windows jump.
 
 ### Fixed
 
@@ -25,6 +27,9 @@ The project follows [Semantic Versioning](https://semver.org).
 - A dock that fits its content did not shrink when a centered applet got smaller, and grew too far for a moment on Linux Mint 27.
 - On Cinnamon 6.6, a hidden dock that fits its content came back too long when a window had closed in the meantime.
 - A panel moved in panel edit mode kept the wrong size until edit mode ended.
+- A thickness slid back to its first value in Cinnamon's settings was saved one step off.
+- A panel moved by Cinnamon while a mouse button was held in panel edit mode stayed out of place.
+- A dock that fits its content shrank and grew for a moment when an applet was dropped in panel edit mode.
 - On Wayland, a floating dock stayed visible after the pointer left through the gap at the screen edge.
 - Icons were off center on a panel with a border.
 - The classic Window List lost the theme's color on rounded buttons without indicators.

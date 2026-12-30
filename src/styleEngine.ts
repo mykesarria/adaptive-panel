@@ -231,6 +231,8 @@ class StyleEngine implements AP.StyleEngineInstance {
     private _iconColors = new Map<string, Gjs.Rgb | null>();
     private _animationResets = new Set<string>();
     private _iconReturns = new Map<string, number>();
+    private _iconReleases: (() => void)[] = [];
+    private _iconReleaseId = 0;
     private _nativeColors = new WeakMap<Gjs.ThemeNode, Map<string, { color: Gjs.Rgb; opacity: number }>>();
     private _unfinishedPanelId: string | null = null;
     private _layoutPanels = new Set<string>();
@@ -1713,8 +1715,8 @@ class StyleEngine implements AP.StyleEngineInstance {
             record.animationTarget = undefined;
             this._animatedIcons.delete(record);
         };
-        if ((x || y) && box.save_easing_state && box.set_easing_duration && box.set_easing_mode && box.restore_easing_state) {
-            // Cinnamon's ease() adds signals that only the return needs, at three times the cost.
+        if (duration && box.save_easing_state && box.set_easing_duration && box.set_easing_mode && box.restore_easing_state) {
+            // Cinnamon's ease() adds signals to every icon, at three times the cost.
             box.remove_transition?.("translation-x");
             box.remove_transition?.("translation-y");
             box.save_easing_state();
@@ -1723,6 +1725,7 @@ class StyleEngine implements AP.StyleEngineInstance {
             box.translation_x = x;
             box.translation_y = y;
             box.restore_easing_state();
+            if (!x && !y) this._releaseIconsAfterReturn(complete);
         } else if (box.ease)
             box.ease({ translation_x: x, translation_y: y, duration,
                 mode: Clutter.AnimationMode?.EASE_OUT_QUAD, onComplete: complete });
@@ -1733,6 +1736,17 @@ class StyleEngine implements AP.StyleEngineInstance {
         }
         if (box.translation_x !== previousX) this._updateIconDecorations(record.actor, "x");
         if (box.translation_y !== previousY) this._updateIconDecorations(record.actor, "y");
+    }
+
+    /** One timer tells when all the icons of a return are back; no return takes longer. */
+    private _releaseIconsAfterReturn(release: () => void): void {
+        this._iconReleases.push(release);
+        if (this._iconReleaseId) Mainloop.source_remove(this._iconReleaseId);
+        this._iconReleaseId = Mainloop.timeout_add(250, () => {
+            this._iconReleaseId = 0;
+            for (const done of this._iconReleases.splice(0)) done();
+            return false;
+        });
     }
 
     private _updateIconDecorations(actor: Gjs.Actor, axis: "x" | "y"): void {
@@ -2505,6 +2519,11 @@ class StyleEngine implements AP.StyleEngineInstance {
                 this._restoreWindowIndicator(record);
         }
         this._animationResets.delete(panelId);
+        if (this._iconReleaseId && !this._windowIndicators.size) {
+            Mainloop.source_remove(this._iconReleaseId);
+            this._iconReleaseId = 0;
+            this._iconReleases = [];
+        }
     }
 
     private _syncWindowIndicators(panel: Gjs.Panel, state: AP.PanelState, prefs: AP.PanelProfileValues, allocationOnly = false): void {

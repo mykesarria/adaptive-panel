@@ -157,3 +157,25 @@ As outras cenas no AMD com Mint 27, desligada / ligada, em duas rodadas:
 | Abrir o menu | 9,0 / 8,5 ms | 11 / 11 |
 
 Arrastar, redimensionar e abrir o menu estão no nível do Cinnamon sem a extensão: não há o que ganhar neles pelo lado da extensão. As pausas ao esconder e mostrar variaram de 4 a 8 entre rodadas iguais.
+
+## Revisão da geometria
+
+Feita depois da tabela acima, antes do envio. O código foi relido e cada pulo ou perda foi reproduzido em teste antes da correção. Medido no Positivo (Mint 27, Wayland) e no AMD (Mint 22.3, X11). **Ainda não rodou no Mint 27 com X11.**
+
+| Situação | Antes | Depois |
+|---|---|---|
+| Controle de espessura do Cinnamon que volta ao valor inicial | valor errado em 3 de 5 arrastes | 0 de 5 |
+| Dock durante esse arraste (Wayland), passos no sentido contrário | 20 a 22 | 0 a 1 |
+| Janela maximizada ao adicionar, remover ou afinar um painel | ia para trás do painel e voltava | fica no lugar |
+| Painel movido pelo Cinnamon com o botão pressionado, em edição | ficava fora do lugar | volta ao soltar |
+| Dock ajustado ao conteúdo ao soltar um applet, em edição | encolhia e crescia | mantém o tamanho |
+
+A espessura se perdia porque o registro da altura em vigor ainda guardava o valor inicial: a volta a ele parecia uma escrita da própria extensão.
+
+O arraste da espessura agora tem mais pausas do que antes: 35 a 38 no Wayland e cerca de 51 no AMD. O Cinnamon sem a extensão tem 32 a 34. A versão anterior tinha 4 a 6 no Wayland porque desfazia cada passo, e o painel quase não mudava de tamanho.
+
+A volta dos ícones do dock também passou à animação nativa: 3,4 para 2,3 ms por troca no AMD e 2,7 para 1,2 ms no Wayland, com seis amostras em cada. As pausas ao esconder e mostrar não mudaram.
+
+Bateria final: ocultação 380 de 380 no AMD e 379 de 380 no Wayland, com a falha já conhecida na borda entre os monitores. Uso prolongado de 3 min sem falha nos dois. Atualização a partir da 3.6.0 e volta sem perda. No Overview, as mesmas diferenças da versão anterior.
+
+**Pendente:** no teste de dois monitores (Wayland), a parte de resolução e posição passou (9 de 9). As partes de desligar um monitor e trocar o principal foram interrompidas. Uma tentativa anterior delas não vale: partiu de dois painéis, e o teste espera um.

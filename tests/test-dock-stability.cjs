@@ -131,8 +131,16 @@ for(const edge of ['bottom','left']) {
     assert.equal(e.actor.width,1920,'a stale timer cannot mutate the replaced actor');
 }
 {
-    const e=environment();e.setEditing(true);e.setBusy(true);e.actor.width=1920;e.allocate();e.flush();
-    assert.equal(e.actor.width,1920,'DND retains allocation ownership');assert.equal(e.timers.size,0);
+    const e=environment();e.setEditing(true);e.setBusy(true);e.actor.width=1920;e.allocate();
+    const [[id,repair]]=[...e.timers];
+    for(let tick=0;tick<3;tick++)assert.equal(repair(),true,'the repair waits while the button is held');
+    assert.equal(e.actor.width,1920,'DND retains allocation ownership');assert.deepEqual([...e.timers.keys()],[id],'one timer waits');
+    e.setBusy(false);e.flush();assert.equal(e.actor.width,720,'and runs after the release');assert.equal(e.timers.size,0);
+    // Turning the extension off, or a new actor, ends the wait even under a held button.
+    for(const end of [e=>e.stop(),e=>{e.panel.actor={};e.observer.panelActorById.clear();}]){
+        const e=environment();e.setEditing(true);e.setBusy(true);e.actor.width=1920;e.allocate();end(e);e.flush();
+        assert.equal(e.actor.width,1920);assert.equal(e.timers.size,0);
+    }
 }
 {
     const e=environment();e.actor.width=1920;e.emit('style-changed');

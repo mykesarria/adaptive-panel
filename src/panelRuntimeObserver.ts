@@ -93,13 +93,14 @@ class PanelRuntimeObserver implements AP.PanelRuntimeObserverInstance {
             // Actor setters and chrome updates must run after native allocation finishes.
             const id = Mainloop.timeout_add(16, () => {
                 if (this.geometrySettleIds.get(panelId) !== id) return false;
+                const editing = this._options.isPanelEditModeActive();
+                // Nothing moves under a pressed button; the repair waits for the release.
+                if (editing && this._options.isEnabled() && this.panelActorById.get(panelId) === actor && CinnamonAdapter.isPointerBusy())
+                    return true;
                 this.geometrySettleIds.delete(panelId);
                 this._geometryRepairs.delete(panelId);
                 if (!this._options.isEnabled() || this._options.isSyncing() ||
                     this.panelActorById.get(panelId) !== actor || panel.actor !== actor)
-                    return false;
-                const editing = this._options.isPanelEditModeActive();
-                if (editing && CinnamonAdapter.isPointerBusy())
                     return false;
                 const repaired = this._options.panelGeometryManager.reassertCached(panel, state, editing, editing);
                 if (this._options.isCinnamonOwned()) {

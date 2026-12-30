@@ -32,6 +32,8 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
     // and the journal only says "moving" (pending equal to applied: any height is ours).
     private _unsaved: string | null = null;
     private _flushQueued = false;
+    // The last height seen for each panel, written here or by Cinnamon.
+    private _seen = new Map<string, string | null>();
 
     constructor(options: AP.PanelHeightManagerOptions) {
         this._options = options;
@@ -147,7 +149,8 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
     /**
      * Logical thickness chosen outside Adaptive Panel (Cinnamon's own panel
      * settings) for a height this runtime owns, or null when the native entry
-     * is still ours, absent, damaged or never owned.
+     * is still ours, absent, damaged or never owned. A slider that returns to the
+     * height in the record changed the entry too, so the choice is Cinnamon's.
      */
     externalThickness(panel: Gjs.Panel): number | null {
         const panelId = this._options.panelKey(panel);
@@ -155,7 +158,10 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
         if (!persisted || typeof persisted !== "object")
             return null;
         const current = this._getPanelHeightEntry(panel);
-        if (current === null || this._owns(persisted, current) ||
+        const before = this._seen.get(panelId);
+        this._seen.set(panelId, current);
+        const changed = before !== undefined && before !== current;
+        if (current === null || (!changed && this._owns(persisted, current)) ||
             !this._validBaseline(panelId, current))
             return null;
         return Math.round(clamp(Number(current.split(":")[1]), 48, 20, 120));
@@ -192,6 +198,7 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
         }
         if (!this._setPersistedNativeHeightEntry(panelId, undefined))
             return;
+        this._seen.delete(panelId);
         if (state) {
             state.heightApplied = false;
             state.originalHeightEntry = undefined;
@@ -304,7 +311,10 @@ class PanelHeightManager implements AP.PanelHeightManagerInstance {
 
         if (!found)
             values.push(wanted);
-        return this._writePanelHeightEntries(values);
+        if (!this._writePanelHeightEntries(values))
+            return false;
+        this._seen.set(id, wanted);
+        return true;
     }
 }
 

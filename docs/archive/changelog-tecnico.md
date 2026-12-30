@@ -43,6 +43,13 @@ All notable changes to Adaptive Panel are documented here. The project follows S
 - Fix 1,259 documentation links that did not open on GitHub and add a check for broken links and local paths. See `docs/archive/2026-12-22-codigo.md`.
 - Load the extension's own files through Cinnamon's native importer and drop `module.exports`, which Cinnamon 6.8 deprecates. One `require()` remains, used only on Cinnamon 6.6, where the native importer would keep the old files in memory after an update.
 - Measure a hidden fit-to-content dock again when an applet lost a child. On Cinnamon 6.6, Clutter keeps the remembered size of a box when a child is removed while the panel is hidden, so a dock came back with the space of the closed window's button. The boxes of the applets now remember how many children they had at the last measurement, and ask for a new size only when the number changed. On Mint 22.3 the wrong length appeared in 6 of 6 tries before and in none of 6 after.
+- Keep the reserved space of a panel that stays on its edge while another panel is added, removed or moved. Every reservation used to be destroyed at the start of the rebuild, so maximized windows went behind the panels and came back.
+- Allocate the reserved band as soon as it changes. Cinnamon reads the bands before the next layout pass, when a new or thinner band still reported its old position, and maximized windows jumped for one frame.
+- Follow Cinnamon's thickness slider at once, with the rectangle only. The dock used to defend its remembered rectangle until the rebuild and moved back and forth with every step. Style and reserved space still wait until the slider rests, and nothing moves while Cinnamon is creating a panel, because its panel list is incomplete then.
+- Keep the last value of Cinnamon's thickness slider when it returns to the height it started from. The record of the height in place still held that value, so the change passed for one of ours, the profile kept the previous step and the rebuild wrote it back.
+- Repair a panel that Cinnamon moves under a held button in panel edit mode after the release, instead of dropping the repair.
+- Keep the length of a fit-to-content dock while Cinnamon builds its applets again after one is dropped. For 1.2 s after the list of applets changes, a longer content counts after two equal readings and a shorter one not at all.
+- Return the icons of the hover effect with Clutter's own easing and one timer for all of them, instead of Cinnamon's `ease()`, which connects signals to every icon.
 
 ## [3.6.0] - 2026-12-17
 

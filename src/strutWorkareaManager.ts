@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const Main = imports.ui.main;
 const St = imports.gi.St;
+const Clutter = imports.gi.Clutter;
 const Panel = imports.ui.panel;
 
 const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
@@ -122,6 +123,22 @@ class StrutWorkareaManager implements AP.StrutWorkareaManagerInstance {
         return ok;
     }
 
+    private _placeReservation(strut: Gjs.StActor, x: number, y: number, width: number, height: number): void {
+        strut.set_size(width, height);
+        strut.set_position(x, y);
+        // Cinnamon reads struts before the next layout pass, when Clutter still reports the
+        // new size at the old position. A thinner band then leaves its screen edge, and a new
+        // one sits at the top, for one frame: maximized windows would jump.
+        if (!strut.allocate || !Clutter.ActorBox)
+            return;
+        const box = new Clutter.ActorBox();
+        box.x1 = x;
+        box.y1 = y;
+        box.x2 = x + width;
+        box.y2 = y + height;
+        CinnamonAdapter.allocateActor(strut, box, 0);
+    }
+
     private _createReservationActor(panel: Gjs.Panel, state: AP.PanelState, x: number, y: number, width: number, height: number, reserved: number, wanted: string): void {
         const strut = new St.Widget({
             name: `adaptive-panel-strut-${String(panel.panelId)}`,
@@ -142,8 +159,7 @@ class StrutWorkareaManager implements AP.StrutWorkareaManagerInstance {
                 affectsInputRegion: false,
                 addToWindowgroup: false
             });
-            strut.set_size(width, height);
-            strut.set_position(x, y);
+            this._placeReservation(strut, x, y, width, height);
             state.lastStrutGeometry = wanted;
             state.reservationPixels = reserved;
             this._options.metrics.strutCreates++;
@@ -192,8 +208,7 @@ class StrutWorkareaManager implements AP.StrutWorkareaManagerInstance {
             this._createReservationActor(panel, state, x, y, width, height, reserved, wanted);
         } else if (state.lastStrutGeometry !== wanted) {
             try {
-                state.strutActor.set_size(width, height);
-                state.strutActor.set_position(x, y);
+                this._placeReservation(state.strutActor, x, y, width, height);
                 state.lastStrutGeometry = wanted;
                 state.reservationPixels = reserved;
                 this._options.metrics.strutUpdates++;
