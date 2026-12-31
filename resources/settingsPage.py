@@ -321,12 +321,16 @@ def _protect_settings_writes(settings):
         finally:
             editor_panel_id = previous_editor_panel
 
+    def read_saved():
+        loaded, contents, etag = settings.file_obj.load_contents(None)
+        if not loaded:
+            raise OSError("Could not read the settings file")
+        return contents, etag
+
     def save_settings():
         paused = False
         try:
-            loaded, contents, etag = settings.file_obj.load_contents(None)
-            if not loaded:
-                raise OSError("Could not read the settings file")
+            contents, etag = read_saved()
             current = json.loads(contents.decode("utf-8"))
             merged = copy.deepcopy(current)
             profile_key = "panel-profiles-json"
@@ -342,8 +346,7 @@ def _protect_settings_writes(settings):
             settings.pause_monitor()
             paused = True
             # Rapid replacements can reuse an etag, so compare the bytes as well.
-            reloaded, current_contents, _current_etag = settings.file_obj.load_contents(None)
-            if not reloaded or current_contents != contents:
+            if read_saved()[0] != contents:
                 raise ValueError("Settings changed before commit; retry the edit")
             stream = settings.file_obj.replace(etag, False, Gio.FileCreateFlags.NONE, None)
             try:

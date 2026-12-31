@@ -312,7 +312,6 @@ declare namespace Gjs {
         unlink(path: string): number;
         FileTest: { EXISTS: number };
         getenv(name: string): string | null;
-        find_program_in_path(program: string): string | null;
         get_monotonic_time(): number;
         PRIORITY_DEFAULT: number;
     }
@@ -427,7 +426,7 @@ declare namespace Gjs {
                 FeatureFlags?: { SHADERS_GLSL: number };
                 feature_available?(feature: number): boolean;
             };
-            Cinnamon: { GLSLEffect: typeof GLSLEffect; SnippetHook: { FRAGMENT: number }; util_set_hidden_from_pick?(actor: Actor, hidden: boolean): void };
+            Cinnamon: { AppSystem: { get_default(): { lookup_app(id: string): object | null } }; GLSLEffect: typeof GLSLEffect; SnippetHook: { FRAGMENT: number }; util_set_hidden_from_pick?(actor: Actor, hidden: boolean): void };
         };
     }
 }

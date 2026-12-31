@@ -35,8 +35,8 @@ function twoPanels() {
 
 test('performance pipeline: contact, resize and diagnostics skip executable discovery; explicit menu sync stays fresh',()=>{
     const e=environment(),win=new Window();e.workspace.windows=[win];e.ext.enable();e.flush();
-    const original=e.imports.gi.GLib.find_program_in_path;let lookups=0;
-    e.imports.gi.GLib.find_program_in_path=(...args)=>{lookups++;return original(...args);};
+    const apps=e.imports.gi.Cinnamon.AppSystem.get_default(),original=apps.lookup_app;let lookups=0;
+    apps.lookup_app=(...args)=>{lookups++;return original(...args);};
     for(let i=0;i<60;i++){win.frame.x++;win.emit('position-changed');e.flush();}
     for(let i=0;i<60;i++){win.frame.width++;win.emit('size-changed');e.globalObj.window_manager.emit('size-changed');e.flush();}
     e.globalObj.window_manager.emit('map');e.flush();
@@ -210,8 +210,8 @@ test('performance pipeline: lightweight menu checks retire replaced/removed menu
         menu.emit=emitter.emit.bind(emitter);return emitter;
     }
     const oldMenu=e.panel._context_menu,oldSignals=menuSignals(oldMenu);e.ext.enable();e.flush();
-    const original=e.imports.gi.GLib.find_program_in_path;let lookups=0;
-    e.imports.gi.GLib.find_program_in_path=(...args)=>{lookups++;return original(...args);};
+    const apps=e.imports.gi.Cinnamon.AppSystem.get_default(),original=apps.lookup_app;let lookups=0;
+    apps.lookup_app=(...args)=>{lookups++;return original(...args);};
     const retired=[...oldSignals._signals.values()].find(signal=>signal.name==='open-state-changed').cb;
     e.setProgramAvailable('gnome-system-monitor',false);oldMenu.emit('open-state-changed',true);
     assert.equal(oldMenu.items.some(item=>item.label==='Open Process Manager'),false);assert.equal(lookups,2,'one lookup per known process manager');

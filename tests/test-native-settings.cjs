@@ -10,8 +10,8 @@ function find(node){if(ts.isPropertyAssignment(node)&&node.name.getText(ast)==='
 const script=ts.transpileModule('module.exports='+initialize.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None}}).outputText;
 const clone=v=>JSON.parse(JSON.stringify(v));
 const data=()=>Object.fromEntries(Object.entries(schema).filter(([,v])=>'default'in v).map(([k,v])=>[k,{...clone(v),value:clone(v.default)}]));
-function environment(raw,upgrade=false,full=false){
- const file={raw,etag:1,writes:0,hook:null,full,query_exists(){return this.raw!==undefined;},
+function environment(raw,upgrade=false,full=false,appears=undefined){
+ const file={raw,etag:1,writes:0,hook:null,full,query_exists(){assert.fail('reading and creating already tell whether the file exists');},
   load_contents(){if(this.raw===undefined)throw new Error('missing');return [true,Buffer.from(this.raw),String(this.etag)];},
   // Gio semantics measured on GLib 2.84 and 2.88: closing commits whatever was written, even after a failed write, unless the close is cancelled.
   open(expected){if(this.hook){const h=this.hook;this.hook=null;h();}if(expected!==null&&expected!==String(this.etag))throw new Error('etag conflict');
@@ -20,7 +20,7 @@ function environment(raw,upgrade=false,full=false){
     close(cancellable){if(cancellable?.cancelled)throw new Error('cancelled');target.raw=written;target.etag++;target.writes++;return true;},
     get_etag(){return String(target.etag);}};},
   replace(expected){return this.open(expected);},
-  create(){if(this.raw!==undefined)throw new Error('exists');const stream=this.open(null);this.raw='';return stream;},
+  create(){if(appears!==undefined)this.raw=appears;if(this.raw!==undefined)throw new Error('exists');const stream=this.open(null);this.raw='';return stream;},
   delete(){this.raw=undefined;return true;},
   external(value){this.raw=typeof value==='string'?value:JSON.stringify(value);this.etag++;}};
  const errors=[];
@@ -28,7 +28,7 @@ function environment(raw,upgrade=false,full=false){
  // corrupt-file fallback and callback dispatch from _checkSettings.
  class NativeSettings{
   constructor(object){this.obj=object;this.file=file;this.bindings=new Map();this.isReady=false;
-   try{this.settingsData=this._loadFromFile();}catch{}
+   if(file.raw!==undefined)try{this.settingsData=this._loadFromFile();}catch{}
    if(this.settingsData){if(upgrade){this._doUpgrade(data());this._saveToFile();}}
    else {try{this._doInstall(data());}catch{return;}this._saveToFile();}
    this.isReady=true;
@@ -95,6 +95,17 @@ for(const [key,value,expected] of [['window-corner-radius',999,schema['window-co
  const raw=JSON.stringify(d),e=environment(raw);assert.equal(e.c.settings,null);assert.equal(e.file.raw,raw,'saved metadata cannot weaken canonical validation');
 }
 const fresh=environment(undefined);assert.ok(fresh.c.settings&&fresh.c.settings.isReady);assert.equal(fresh.read()['normal-opacity'].value,75);
+{
+ const appeared=JSON.stringify(data()).replace('75','31'),e=environment(undefined,false,false,appeared);
+ assert.equal(e.file.raw,appeared,'a file that appears during the first installation is never replaced');
+ assert.equal(e.file.writes,0);assert.equal(e.c.settings,null);
+}
+{
+ const e=environment(JSON.stringify(data())),original=e.file.raw,load=e.file.load_contents;
+ e.file.load_contents=()=>[false,Buffer.from(''),null];
+ assert.throws(()=>e.c.settings._saveToFile(),/read settings/);assert.equal(e.file.raw,original,'an unreadable file is not overwritten');
+ e.file.load_contents=load;e.c.settings.setValue('normal-opacity',31);assert.equal(e.read()['normal-opacity'].value,31);
+}
 {
  const d=data(),e=environment(JSON.stringify(d)),save=e.c.settings._saveToFile.bind(e.c.settings);
  const concurrent=clone(d);concurrent['window-corner-radius'].value=29;

@@ -445,11 +445,15 @@ AdaptivePanel.prototype = {
                 private _schema?: Gjs.SavedSettings;
                 private _sourceContents?: string;
 
-                _loadFromFile(): Gjs.SavedSettings {
-                    this._readFailed = true;
+                private _readSavedText(): [string, string | null] {
                     const [ok, contents, etag] = this.file.load_contents(null);
                     if (!ok) throw new Error("Could not read settings");
-                    const raw = ByteArray.toString(contents);
+                    return [ByteArray.toString(contents), etag];
+                }
+
+                _loadFromFile(): Gjs.SavedSettings {
+                    this._readFailed = true;
+                    const [raw, etag] = this._readSavedText();
                     const data: unknown = JSON.parse(raw);
                     if (!data || typeof data !== "object" || Array.isArray(data) ||
                         Object.entries(data).some(([key, entry]) => key !== "__md5__" &&
@@ -489,7 +493,8 @@ AdaptivePanel.prototype = {
                 }
 
                 _doInstall(template: Gjs.SavedSettings): void {
-                    if (this.file.query_exists(null))
+                    // Cinnamon only installs after a failed read when there is a file.
+                    if (this._readFailed)
                         throw new Error("Refusing to replace an unreadable existing settings file");
                     super._doInstall(template);
                 }
@@ -523,15 +528,11 @@ AdaptivePanel.prototype = {
 
                 _saveToFile(): void {
                     // Some local filesystems reuse an etag across rapid replacements.
-                    if (this._sourceContents !== undefined) {
-                        const [ok, current] = this.file.load_contents(null);
-                        if (!ok || ByteArray.toString(current) !== this._sourceContents)
-                            throw new Error("Settings changed before commit; write cancelled");
-                    } else if (this.file.query_exists(null)) {
-                        throw new Error("Settings appeared before installation; write cancelled");
-                    }
+                    if (this._sourceContents !== undefined && this._readSavedText()[0] !== this._sourceContents)
+                        throw new Error("Settings changed before commit; write cancelled");
                     const raw = JSON.stringify(this.settingsData, null, 4);
                     const fresh = this._sourceContents === undefined;
+                    // create() refuses a file that appeared in the meantime.
                     const stream = fresh ? this.file.create(Gio.FileCreateFlags.NONE, null)
                         : this.file.replace(this._etag ?? null, false, Gio.FileCreateFlags.NONE, null);
                     try {

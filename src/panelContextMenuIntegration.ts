@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const PopupMenu = imports.ui.popupMenu;
 const St = imports.gi.St;
-const Gtk = (imports.gi as { Gtk?: typeof imports.gi.Gtk }).Gtk;
-const GLib = imports.gi.GLib;
+const Cinnamon = imports.gi.Cinnamon;
 const Util = imports.misc.util;
 const localModules = imports.ui?.extension?.getCurrentExtension?.()?.imports ?? __meta.imports;
 const CinnamonAdapter: AP.CinnamonAdapterModule = localModules.cinnamonAdapter.api;
@@ -11,22 +10,15 @@ const _ = I18n._;
 
 const MENU_POSITION_AFTER_NATIVE_SETTINGS = 1;
 const SETTINGS_LABEL = _("Customize panel");
-const SETTINGS_ICON = "xsi-cog";
-const SETTINGS_FALLBACK_ICON = "preferences-system-symbolic";
+const SETTINGS_ICON = "preferences-system-symbolic";
 const PROCESS_LABEL = _("Open Process Manager");
 const PROCESS_ICON = "utilities-system-monitor";
 // Linux Mint 27 replaced GNOME System Monitor with Superlight; earlier releases and LMDE ship the GNOME one.
 // No arguments: the program opens on the page the user left it on.
-const PROCESS_COMMANDS = ["superlight", "gnome-system-monitor"];
-
-function resolveSettingsIcon(): string {
-    try {
-        const theme = Gtk?.IconTheme?.get_default?.() as ({ has_icon?(name: string): boolean } | null | undefined);
-        if (theme && typeof theme.has_icon === "function")
-            return theme.has_icon(SETTINGS_ICON) ? SETTINGS_ICON : SETTINGS_FALLBACK_ICON;
-    } catch (e) { }
-    return SETTINGS_ICON;
-}
+const PROCESS_APPS = [
+    ["org.x.superlight.desktop", "superlight"],
+    ["org.gnome.SystemMonitor.desktop", "gnome-system-monitor"]
+];
 
 /**
  * Adds Adaptive Panel actions to Cinnamon's native panel context menu.
@@ -64,7 +56,7 @@ class PanelContextMenuIntegration implements AP.PanelContextMenuIntegrationInsta
             return false;
 
         const existing = this.entries.get(panelId);
-        // Window-only passes still retire stale menus without querying the filesystem.
+        // Window-only passes still retire stale menus without looking up applications.
         if (!refreshAvailability && existing && existing.menu === menu &&
             !this._isItemDestroyed(existing.settingsItem) &&
             (!existing.processItem || !this._isItemDestroyed(existing.processItem)))
@@ -82,7 +74,7 @@ class PanelContextMenuIntegration implements AP.PanelContextMenuIntegrationInsta
         let settingsItem: Gjs.PopupMenuItemLike | null = null;
         let processItem: Gjs.PopupMenuItemLike | null = null;
         try {
-            settingsItem = new PopupMenu.PopupIconMenuItem(SETTINGS_LABEL, resolveSettingsIcon(), St.IconType.SYMBOLIC);
+            settingsItem = new PopupMenu.PopupIconMenuItem(SETTINGS_LABEL, SETTINGS_ICON, St.IconType.SYMBOLIC);
             this._options.signals.connect(settingsItem, "destroy", () => { this._destroyedItems.add(settingsItem!); }, group);
             this._options.signals.connect(settingsItem, "activate", () => {
                 try { this._options.selectPanel(panelId); } catch (e) { }
@@ -147,7 +139,9 @@ class PanelContextMenuIntegration implements AP.PanelContextMenuIntegrationInsta
 
     private _processManagerCommand(): string | null {
         try {
-            return PROCESS_COMMANDS.find(command => !!GLib.find_program_in_path(command)) ?? null;
+            // Cinnamon keeps the installed applications in memory.
+            const apps = Cinnamon.AppSystem.get_default();
+            return PROCESS_APPS.find(([id]) => !!apps.lookup_app(id))?.[1] ?? null;
         } catch (e) {
             return null;
         }

@@ -24,7 +24,7 @@ class NativeMenu {
     removeAll() { for(const item of [...this.items])item.destroy(); }
 }
 const moduleCache={};
-const imports={ui:{popupMenu:{PopupIconMenuItem:NativeItem}},gi:{St:{IconType:{SYMBOLIC:1}},GLib:{find_program_in_path:()=>'/usr/bin/gnome-system-monitor'}},misc:{util:{spawn(){}}}};
+const imports={ui:{popupMenu:{PopupIconMenuItem:NativeItem}},gi:{St:{IconType:{SYMBOLIC:1}},Cinnamon:{AppSystem:{get_default:()=>({lookup_app:id=>id==='org.gnome.SystemMonitor.desktop'?{}:null})}}},misc:{util:{spawn(){}}}};
 function load(name) {
     if(moduleCache[name])return moduleCache[name];
     if(name==='i18n')return {_:(text)=>text};
@@ -66,14 +66,11 @@ assert.equal(panel._context_menu.items.length,0);assert.equal(signals.connection
 assert.ok(allItems.every(item=>item.destroyCalls===1));
 assert.equal(integration.entries.size,0);
 
-// Non-Mint icon themes without xsi-cog fall back to preferences-system-symbolic.
-moduleCache['panelContextMenuIntegration'] = undefined;
-imports.gi.Gtk = {IconTheme:{get_default:()=>({has_icon:name=>name!=='xsi-cog'})}};
-delete moduleCache['panelContextMenuIntegration'];
-const fallbackIntegration = new (load('panelContextMenuIntegration').PanelContextMenuIntegration)({uuid:'adaptive-panel@mykesarria',signals,
+// Every icon theme has this one, so the menu does not ask the theme.
+const iconIntegration = new (load('panelContextMenuIntegration').PanelContextMenuIntegration)({uuid:'adaptive-panel@mykesarria',signals,
     showProcessManager:()=>false,selectPanel(){},onError:message=>assert.fail(message)});
-const fallbackPanel = {panelId:2,_context_menu:new NativeMenu()};
-assert.equal(fallbackIntegration.ensure(fallbackPanel),true);
-assert.equal(fallbackPanel._context_menu.items[0].iconName,'preferences-system-symbolic');
-fallbackIntegration.clear();
+const iconPanel = {panelId:2,_context_menu:new NativeMenu()};
+assert.equal(iconIntegration.ensure(iconPanel),true);
+assert.equal(iconPanel._context_menu.items[0].iconName,'preferences-system-symbolic');
+iconIntegration.clear();
 console.log('OK panel context lifecycle: native destroy signals, deferred same-menu recovery, replacement and no duplicate destruction');
