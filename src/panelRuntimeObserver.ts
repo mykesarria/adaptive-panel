@@ -462,13 +462,14 @@ class PanelRuntimeObserver implements AP.PanelRuntimeObserverInstance {
             if (this._contentWatchByPanel.get(panelId) === "geometry" && CinnamonAdapter.isPanelHiddenOrDisabled(panel))
                 this._scheduleOffscreenContent(panelId, panel);
         }, group);
-        let previous = actor.allocation;
+        // Muffin 6.6 reuses the memory of the box in its signal: keep the numbers, never the box.
+        const place = (box: Gjs.ActorBox | undefined) => box ? [box.x1, box.y1, box.x2, box.y2] : null;
+        let previous = place(actor.allocation);
         this._options.signals.connect(actor, CinnamonAdapter.actorAllocationSignal, (_actor, detail) => {
-            const box = CinnamonAdapter.actorAllocationSignal === "notify::allocation"
-                ? actor.allocation : detail as Gjs.ActorBox | undefined;
-            const same = previous && box && previous.x1 === box.x1 && previous.y1 === box.y1 &&
-                previous.x2 === box.x2 && previous.y2 === box.y2;
-            previous = box || actor.allocation;
+            const box = place(CinnamonAdapter.actorAllocationSignal === "notify::allocation"
+                ? actor.allocation : detail as Gjs.ActorBox | undefined);
+            const same = previous && box && box.every((value, i) => value === previous![i]);
+            previous = box || place(actor.allocation);
             if (same) {
                 const horizontal = panel.panelPosition === imports.ui.panel.PanelLoc.top || panel.panelPosition === imports.ui.panel.PanelLoc.bottom;
                 if (panel.actor && CinnamonAdapter.panelSlideActive(panel.actor, horizontal ? "y" : "x"))

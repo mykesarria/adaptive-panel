@@ -332,3 +332,24 @@ test('performance pipeline: a dock slide only observes changes to local zone geo
     assert.equal(e.ext._metrics.updateRequests,before+1,'a real zone size change must still queue remeasurement');
     e.ext.disable();assert.equal(e.errors.length,0);assert.equal(e.sources.size,0);
 });
+
+test('performance pipeline: a zone that moves during the slide is noticed when Cinnamon reuses the box of its signal',()=>{
+    const e=environment(),zone=new Actor({width:120,height:40});
+    zone._allocationOverride=()=>({x1:72,y1:0,x2:192,y2:40});
+    e.actor.add_child(zone);e.panel._leftBox=zone;
+    e.settings.values['panels-autohide']=['1:intel'];
+    e.ext.enable();
+    setPanelPrefs(e,{customWidthEnabled:true,widthMode:'content'});
+    e.flush();
+    e.actor.get_transition=axis=>axis==='y'?{}:null;
+    // Muffin 6.6 passes a box that lives only during the signal; the next one is written over it.
+    const box={x1:72,y1:0,x2:192,y2:40};
+    zone.emit('allocation-changed',box);
+    const before=e.ext._metrics.updateRequests;
+    Object.assign(box,{x1:76,x2:196});
+    zone.emit('allocation-changed',box);
+    assert.equal(e.ext._metrics.updateRequests,before+1,'the new place of the zone must be measured');
+    zone.emit('allocation-changed',box);
+    assert.equal(e.ext._metrics.updateRequests,before+1,'the same place asks for nothing');
+    e.ext.disable();assert.equal(e.errors.length,0);assert.equal(e.sources.size,0);
+});

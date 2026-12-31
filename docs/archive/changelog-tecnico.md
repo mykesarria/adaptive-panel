@@ -50,6 +50,7 @@ All notable changes to Adaptive Panel are documented here. The project follows S
 - Repair a panel that Cinnamon moves under a held button in panel edit mode after the release, instead of dropping the repair.
 - Keep the length of a fit-to-content dock while Cinnamon builds its applets again after one is dropped. For 1.2 s after the list of applets changes, a longer content counts after two equal readings and a shorter one not at all.
 - Return the icons of the hover effect with Clutter's own easing and one timer for all of them, instead of Cinnamon's `ease()`, which connects signals to every icon.
+- Keep the numbers of the box delivered by `allocation-changed`, not the box. Muffin 6.6 passes memory that lives only during the signal and is written over by the next one, so the observer compared each new box with itself. While a panel slid back it took every change of an applet zone for none and skipped the update: after a change of thickness or border made with the dock hidden, the indicator kept the old width (4 of 18 reveals) or the clip of the button backgrounds stayed up to 4 px off (7 of 18). Cinnamon 6.8 has another signal and was not affected.
 
 ## [3.6.0] - 2026-12-17
 

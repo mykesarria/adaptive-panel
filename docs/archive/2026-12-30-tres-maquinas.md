@@ -179,3 +179,24 @@ A volta dos ícones do dock também passou à animação nativa: 3,4 para 2,3 ms
 Bateria final: ocultação 380 de 380 no AMD e 379 de 380 no Wayland, com a falha já conhecida na borda entre os monitores. Uso prolongado de 3 min sem falha nos dois. Atualização a partir da 3.6.0 e volta sem perda. No Overview, as mesmas diferenças da versão anterior.
 
 **Pendente:** no teste de dois monitores (Wayland), a parte de resolução e posição passou (9 de 9). As partes de desligar um monitor e trocar o principal foram interrompidas. Uma tentativa anterior delas não vale: partiu de dois painéis, e o teste espera um.
+
+## Edição de estilo com o painel oculto
+
+Feita no mesmo dia, longe das máquinas de teste: leitura do código e três sessões isoladas do Cinnamon 6.6.9 (Wayland aninhado, desenho por software) neste computador. **Falta confirmar em computador real.** Os tempos dessas sessões não servem como medida de fluidez.
+
+Cada opção foi mudada com o dock visível e depois com o dock oculto. O estado de cada botão (indicador, fundo, recorte, posição do ícone, hover) tinha de ser igual no fim.
+
+| Verificação | Resultado na versão final |
+|---|---|
+| 29 mudanças de indicador, ícone, hover, canto, borda, sombra, espessura; ocultação desligada depois | 29 de 29 |
+| As mesmas, com ocultação inteligente e a janela saindo de cima | 29 de 29 |
+| Espessura mudada com o dock oculto | 18 de 18 (antes, 14 de 18) |
+| Borda mudada com o dock oculto, em três bordas da tela | 18 de 18 (antes, 11 de 18) |
+| Doze mudanças seguidas com o dock oculto; painel à esquerda, à direita e em cima | sem diferença |
+| Dock que se esconde com o ponteiro sobre um ícone, nos três efeitos | nenhum ícone levantado, nenhum hover preso |
+
+**Causa das duas falhas:** no Cinnamon 6.6 a caixa que o sinal `allocation-changed` entrega é memória reaproveitada. O observador guardava essa caixa e, no sinal seguinte, comparava a caixa nova com ela mesma. Durante o deslizamento isso valia como "nada mudou". Agora ele guarda os quatro números.
+
+**Fica como está:** depois de mudar a espessura com o dock oculto, o traço do indicador pode sair com a largura antiga em 1 a 3 quadros da primeira aparição (5 de 12 vezes nesta simulação, que é lenta), enquanto o dock ainda desliza.
+
+**Defeito do Cinnamon, não da extensão:** ao ligar a ocultação inteligente de novo com a mesma janela em foco, o painel deixa de acompanhar essa janela até o foco mudar. Acontece também com a extensão desligada.
