@@ -75,6 +75,7 @@ interface ItemBackgroundRecord {
     nativeStyle: string | null | undefined;
     nativeState: string | null;
     iconBox: Gjs.Actor | null;
+    unsizedIcon?: AP.Connection | null;
     clip: { frame: AP.RectVector; radius: number; unrestricted: boolean } | null;
     side: number;
     buttonSide: number;
@@ -1871,6 +1872,7 @@ class StyleEngine implements AP.StyleEngineInstance {
     private _followItemBackground(record: ItemBackgroundRecord): void {
         if (this._itemBackgrounds.get(record.actor) !== record || !this._windowItemAlive(record.actor)) return;
         if (record.background) {
+            this._followIconSize(record);
             const [cx, cy] = this._itemIconCenter(record);
             const width = record.canvas.width, height = record.canvas.height;
             const side = Math.min(width, height, record.side || Math.min(width, height));
@@ -1880,6 +1882,22 @@ class StyleEngine implements AP.StyleEngineInstance {
             record.offsetY = (cy - height / 2) * progress;
             this._translateItemBackground(record, !!(prefs?.appIconHoverAnimationEnabled && prefs.appIconHoverAnimationBackgroundEnabled));
         }
+    }
+
+    /** An icon replaced on a hidden panel gets its size on the way back, when nothing around it changes. */
+    private _followIconSize(record: ItemBackgroundRecord): void {
+        const icon = this._windowIcon(record.actor), box = icon?.allocation;
+        const unsized = icon && !(box && box.x2 > box.x1 && box.y2 > box.y1) ? icon : null;
+        const previous = record.unsizedIcon;
+        if ((previous?.obj ?? null) === unsized) return;
+        if (previous) {
+            record.signals = record.signals.filter(signal => signal !== previous);
+            try { if (this._actorAlive(previous.obj as Gjs.Actor)) previous.obj.disconnect(previous.id); } catch (e) { }
+        }
+        record.unsizedIcon = unsized && {
+            obj: unsized, id: unsized.connect(CinnamonAdapter.actorAllocationSignal, () => this._followItemBackground(record))
+        };
+        if (record.unsizedIcon) record.signals.push(record.unsizedIcon);
     }
 
     private _translateItemBackground(record: ItemBackgroundRecord, followIcon: boolean, translationOnly = false): void {

@@ -4511,6 +4511,31 @@ test('a hidden button whose icon was just replaced keeps its background centred 
     e.ext.disable();assert.equal(e.errors.length,0);
 });
 
+test('a squeezed button centres its background again when its replaced icon gets a size',()=>{
+    // A crowded panel leaves 19 px for a 48 px icon: the icon's box does not tell where the icon will be.
+    const e=environment(),item=new Actor({styleClass:'grouped-window-list-item-box bottom focus',width:19,height:56}),box=new Actor({x:0,y:3,width:19,height:48}),zone=new Actor();
+    const iconOf=size=>{const a=new Actor({x:0,y:0,width:size,height:size});a._allocationOverride=()=>({x1:0,y1:0,x2:a.width,y2:a.height});return a;};
+    let icon=iconOf(48);box.get_child=()=>icon;box.add_child(icon);item.add_child(box);
+    item._allocationOverride=()=>({x1:0,y1:0,x2:19,y2:56});box._allocationOverride=()=>({x1:0,y1:3,x2:19,y2:51});
+    item._delegate={iconBox:box,groupState:{metaWindows:[{}]}};zone.add_child(item);e.actor.add_child(zone);e.panel._centerBox=zone;
+    e.ext.enable();setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorBackgroundRadius:12});e.flush();
+    const engine=e.ext._styleEngine,record=engine._itemBackgrounds.get(item),before=[record.offsetX,record.offsetY],signals=record.signals.length;
+    assert.equal(before[0],14.5);
+    icon=iconOf(0);box.add_child(icon);
+    engine._followItemBackground(record);engine._followItemBackground(record);
+    const watched=record.signals.length;
+    // Only the icon changes size when the panel comes back: its box and its button had theirs.
+    icon.width=48;icon.height=48;icon.emit('allocation-changed');
+    assert.deepEqual([record.offsetX,record.offsetY],before);
+    assert.equal(watched,signals+1,'the icon is watched once');
+    assert.equal(record.signals.length,signals,'and no longer than needed');
+    // An icon that is replaced again before it had a size leaves no watch behind.
+    const first=icon=iconOf(0);box.add_child(icon);engine._followItemBackground(record);
+    icon=iconOf(0);box.add_child(icon);engine._followItemBackground(record);
+    assert.equal(record.signals.length,signals+1);assert.ok(!record.signals.some(signal=>signal.obj===first));
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
+
 test('native app allocation only allocates existing decorations without recalculating layout',()=>{
     const e=environment(),item=new Actor({styleClass:'grouped-window-list-item-box bottom',width:60,height:70});
     const icon=new Actor({width:48,height:48});item.add_child(icon);item._delegate={iconBox:icon,groupState:{metaWindows:[{}]}};

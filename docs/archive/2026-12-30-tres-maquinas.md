@@ -230,3 +230,22 @@ Rodada simulada no Cinnamon 6.6.9 (Wayland aninhado). São 37 parâmetros da ext
 **Defeito corrigido:** num painel inteiro ou de largura em porcentagem, a espessura que mudava e voltava com o painel oculto deixava o fundo dos botões de 1 a 21 px fora do centro. A lista de janelas troca os ícones, que ficam sem tamanho enquanto o painel está oculto, e o centro saía da largura pedida pelo botão em vez da que ele tem.
 
 **Limite, com causa não encontrada:** se o ponteiro salta para a borda num único evento logo depois de uma mudança feita com o painel oculto, o Cinnamon às vezes não avisa que ele entrou, e o painel só volta no próximo movimento (19 de 145 e, no pior caso, 13 de 27). Sem mudança, ou sem a extensão, não aconteceu. Com o ponteiro andando até a borda foram 0 de 110. Na primeira rodada isso gerou 2 dos 5 avisos; os outros 3 eram combinações sem nenhum efeito ligado, que o teste não sabia conferir.
+
+## Dell com LMDE 7 (sessão real, X11, Cinnamon 6.6.9)
+
+A bateria de estilo rodou na sessão real, com os applets e as janelas do usuário. No fim, as configurações do Cinnamon e da extensão ficaram idênticas ao backup.
+
+| Verificação | Resultado na versão final |
+|---|---|
+| Layout do próprio usuário: 8 opções mudadas e desfeitas com o painel oculto, dois intervalos, dois tipos de ocultação | 32 de 32 |
+| Painel volta quando o ponteiro anda até a borda | 12 de 12 |
+| Mudar e desfazer com o painel oculto (`back.py`) | 24 de 24 (na primeira rodada, 23 de 24) |
+| Espessura mudada com o dock oculto | 18 de 18 |
+| 29 mudanças de estilo, com ocultação automática e inteligente | 58 de 58 |
+| 12 combinações, painel embaixo | sem defeito; 4 avisos do próprio teste |
+
+**Defeito encontrado e corrigido aqui:** com muitos applets, os botões da lista encolhem até ficar mais estreitos que o ícone (19 px para 48 px). A primeira correção media pela caixa do ícone, que então não dá o centro. Na volta só o ícone muda de tamanho, e o fundo ficava 14,5 px fora. Agora o ícone sem tamanho é acompanhado até recebê-lo.
+
+**Avisos que não são defeito:** três combinações encostam na borda ou viram painel inteiro porque havia uma janela maximizada, como a opção manda; a quarta tinha 700 px de largura, e os botões ficavam com 1 px. Com o ponteiro parado sobre um ícone enquanto o painel é escondido à força, o hover continua ativo no X11; acontece igual só com o Cinnamon.
+
+**Cuidado com a simulação:** ao iniciar, o `xapp-sn-watcher` apaga `/dev/shm/xapp-tmp-*.png`, inclusive os da sessão real. As sessões simuladas agora usam um `/dev/shm` próprio.
