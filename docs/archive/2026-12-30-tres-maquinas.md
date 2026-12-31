@@ -195,6 +195,19 @@ Cada opção foi mudada com o dock visível e depois com o dock oculto. O estado
 | Doze mudanças seguidas com o dock oculto; painel à esquerda, à direita e em cima | sem diferença |
 | Dock que se esconde com o ponteiro sobre um ícone, nos três efeitos | nenhum ícone levantado, nenhum hover preso |
 
+A tabela acima é do dock flutuante ajustado ao conteúdo. Os outros tipos de painel passaram por oito mudanças cada (espessura, borda, indicadores, cantos), alternando os dois tipos de ocultação, e pelo teste do ponteiro:
+
+| Tipo de painel | Versão anterior | Versão final |
+|---|---|---|
+| Inteiro, embaixo (duas rodadas) | sem falha | sem falha |
+| Inteiro, à esquerda, à direita e em cima (só ocultação automática) | não testado | sem falha |
+| Largura em porcentagem, encostado na borda | sem falha | sem falha |
+| Quase inteiro, flutuante | sem falha | sem falha |
+| Largura fixa, flutuante | 1 de 8 | sem falha |
+| Dock que vira painel inteiro | 2 de 8 | sem falha |
+
+A falha dependia do momento, então "sem falha" na versão anterior não prova que o tipo estava livre dela. Dois painéis ao mesmo tempo e dois monitores não entraram nesta rodada.
+
 **Causa das duas falhas:** no Cinnamon 6.6 a caixa que o sinal `allocation-changed` entrega é memória reaproveitada. O observador guardava essa caixa e, no sinal seguinte, comparava a caixa nova com ela mesma. Durante o deslizamento isso valia como "nada mudou". Agora ele guarda os quatro números.
 
 **Fica como está:** depois de mudar a espessura com o dock oculto, o traço do indicador pode sair com a largura antiga em 1 a 3 quadros da primeira aparição (5 de 12 vezes nesta simulação, que é lenta), enquanto o dock ainda desliza.
