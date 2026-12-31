@@ -4490,6 +4490,27 @@ test('content remeasure does not cross topology ownership or touch a replacement
 });
 
 
+test('a hidden button whose icon was just replaced keeps its background centred on the icon box',()=>{
+    // A thickness that goes away and back on a hidden panel gives the button a new icon without a size yet.
+    const e=environment(),item=new Actor({styleClass:'grouped-window-list-item-box bottom focus',width:54,height:56}),box=new Actor({x:3,y:3,width:48,height:48}),zone=new Actor();
+    let icon=new Actor({x:0,y:0,width:48,height:48});box.get_child=()=>icon;box.add_child(icon);item.add_child(box);
+    item._allocationOverride=()=>({x1:0,y1:0,x2:54,y2:56});box._allocationOverride=()=>({x1:3,y1:3,x2:51,y2:51});
+    item._delegate={iconBox:box,groupState:{metaWindows:[{}]}};zone.add_child(item);e.actor.add_child(zone);e.panel._centerBox=zone;
+    e.ext.enable();setPanelPrefs(e,{windowIndicatorsEnabled:true,windowIndicatorBackgroundRadius:12});e.flush();
+    const engine=e.ext._styleEngine,record=engine._itemBackgrounds.get(item);
+    assert.deepEqual([...engine._itemIconCenter(record)],[27,27]);const before=[record.offsetX,record.offsetY];
+    icon=new Actor({x:0,y:0,width:0,height:0});box.add_child(icon);
+    // Clutter answers the requested size of an actor that waits for its allocation.
+    box.width=0;box.height=0;item.width=12;
+    engine._followItemBackground(record);
+    assert.deepEqual([...engine._itemIconCenter(record)],[27,27],'the box of the icon still has its place');
+    assert.deepEqual([record.offsetX,record.offsetY],before);
+    // Without any icon the middle of the button counts, as it is on the screen.
+    item._delegate.iconBox=null;
+    assert.deepEqual([...engine._localIconCenter(item)],[27,28]);
+    e.ext.disable();assert.equal(e.errors.length,0);
+});
+
 test('native app allocation only allocates existing decorations without recalculating layout',()=>{
     const e=environment(),item=new Actor({styleClass:'grouped-window-list-item-box bottom',width:60,height:70});
     const icon=new Actor({width:48,height:48});item.add_child(icon);item._delegate={iconBox:icon,groupState:{metaWindows:[{}]}};

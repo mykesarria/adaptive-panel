@@ -27,6 +27,7 @@ The project follows [Semantic Versioning](https://semver.org).
 - A dock that fits its content did not shrink when a centered applet got smaller, and grew too far for a moment on Linux Mint 27.
 - On Cinnamon 6.6, a hidden dock that fits its content came back too long when a window had closed in the meantime.
 - On Cinnamon 6.6, a panel changed while hidden could come back with its indicators or button backgrounds sized for the old look.
+- A wide panel whose thickness was changed and set back while it was hidden came back with the button backgrounds off center.
 - A panel moved in panel edit mode kept the wrong size until edit mode ended.
 - A thickness slid back to its first value in Cinnamon's settings was saved one step off.
 - A panel moved by Cinnamon while a mouse button was held in panel edit mode stayed out of place.

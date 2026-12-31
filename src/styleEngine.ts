@@ -1804,13 +1804,18 @@ class StyleEngine implements AP.StyleEngineInstance {
     }
 
     private _localIconCenter(actor: Gjs.Actor, stationaryIconBox?: Gjs.Actor | null): [number, number] {
-        const icon = this._windowIcon(actor) || this._windowIconBox(actor);
-        if (!icon || icon.width <= 0 || icon.height <= 0)
-            return [actor.width / 2, actor.height / 2];
-        const allocation = icon.allocation;
-        const allocated = allocation && allocation.x2 > allocation.x1 && allocation.y2 > allocation.y1;
-        let x = (allocated ? allocation.x2 - allocation.x1 : icon.width) / 2;
-        let y = (allocated ? allocation.y2 - allocation.y1 : icon.height) / 2;
+        const half = (item: Gjs.Actor): [number, number] => {
+            const box = item.allocation;
+            return box && box.x2 > box.x1 && box.y2 > box.y1 ? [(box.x2 - box.x1) / 2, (box.y2 - box.y1) / 2] : [item.width / 2, item.height / 2];
+        };
+        // On a hidden panel a replaced icon has no size yet, and its button answers only the
+        // size it asks for. The icon's box keeps its last place, and nothing corrects a wrong one later.
+        let icon = this._windowIcon(actor) || this._windowIconBox(actor);
+        let [x, y] = icon ? half(icon) : [0, 0];
+        if (icon && (x <= 0 || y <= 0) && (icon = this._windowIconBox(actor)))
+            [x, y] = half(icon);
+        if (!icon || x <= 0 || y <= 0)
+            return half(actor);
         let current: Gjs.Actor | null = icon;
         while (current && current !== actor) {
             const box = current.allocation;

@@ -206,10 +206,27 @@ A tabela acima é do dock flutuante ajustado ao conteúdo. Os outros tipos de pa
 | Largura fixa, flutuante | 1 de 8 | sem falha |
 | Dock que vira painel inteiro | 2 de 8 | sem falha |
 
-A falha dependia do momento, então "sem falha" na versão anterior não prova que o tipo estava livre dela. Dois painéis ao mesmo tempo e dois monitores não entraram nesta rodada.
+A falha dependia do momento, então "sem falha" na versão anterior não prova que o tipo estava livre dela. Dois painéis ao mesmo tempo e dois monitores estão na seção seguinte.
 
 **Causa das duas falhas:** no Cinnamon 6.6 a caixa que o sinal `allocation-changed` entrega é memória reaproveitada. O observador guardava essa caixa e, no sinal seguinte, comparava a caixa nova com ela mesma. Durante o deslizamento isso valia como "nada mudou". Agora ele guarda os quatro números.
 
 **Fica como está:** depois de mudar a espessura com o dock oculto, o traço do indicador pode sair com a largura antiga em 1 a 3 quadros da primeira aparição (5 de 12 vezes nesta simulação, que é lenta), enquanto o dock ainda desliza.
 
 **Defeito do Cinnamon, não da extensão:** ao ligar a ocultação inteligente de novo com a mesma janela em foco, o painel deixa de acompanhar essa janela até o foco mudar. Acontece também com a extensão desligada.
+
+## Combinações de opções
+
+Rodada simulada no Cinnamon 6.6.9 (Wayland aninhado). São 37 parâmetros da extensão e 258 combinações nas quatro bordas, montadas para que cada par de valores apareça ao menos uma vez em cada borda. Trios de valores não são garantidos. Cada combinação passa por regras de indicador, cor, fundo, movimento do ícone e hover com o painel visível; depois é aplicada de novo com o painel oculto e o resultado tem de ser igual.
+
+| Verificação | Resultado na versão final |
+|---|---|
+| 258 combinações, com o ponteiro andando até a borda | 258 sem aviso |
+| Mudar e desfazer com o painel oculto (12 casos, dois intervalos) | 24 de 24 (antes, 21 de 24) |
+| Dois painéis no mesmo monitor; mudar um não altera o outro | 9 rodadas, sem falha (antes, 6 falhas em 15) |
+| Um painel em cada um de dois monitores | 9 rodadas, sem falha (antes, 9 falhas em 14) |
+| Hover de "Mostrar área de trabalho" e da barra de canto | 32 rodadas, sem falha |
+| Desligar a extensão com o painel oculto ou com o ponteiro sobre um ícone | 14 rodadas, tudo volta ao original (21 de 21 também antes) |
+
+**Defeito corrigido:** num painel inteiro ou de largura em porcentagem, a espessura que mudava e voltava com o painel oculto deixava o fundo dos botões de 1 a 21 px fora do centro. A lista de janelas troca os ícones, que ficam sem tamanho enquanto o painel está oculto, e o centro saía da largura pedida pelo botão em vez da que ele tem.
+
+**Limite, com causa não encontrada:** se o ponteiro salta para a borda num único evento logo depois de uma mudança feita com o painel oculto, o Cinnamon às vezes não avisa que ele entrou, e o painel só volta no próximo movimento (19 de 145 e, no pior caso, 13 de 27). Sem mudança, ou sem a extensão, não aconteceu. Com o ponteiro andando até a borda foram 0 de 110. Na primeira rodada isso gerou 2 dos 5 avisos; os outros 3 eram combinações sem nenhum efeito ligado, que o teste não sabia conferir.
