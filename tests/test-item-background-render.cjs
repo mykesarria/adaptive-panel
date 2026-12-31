@@ -93,8 +93,22 @@ for(const scale of [1,2])for(const wide of [false,true]){
  };
  draw(null,cr);
 }
+// The line of the theme is the border of the button, below this canvas.
+for(const scale of [1,2])for(const radius of [0,64])for(const offset of [0,-3])for(const [insets,line,beside] of [
+  [[0,0,0,2],[27,55],[27,48]],[[0,2,0,0],[27,0.5],[27,4]],[[2,0,0,0],[0.5,28],[4,28]],[[0,0,2,0],[53,28],[50,28]]]){
+ global.ui_scale=scale;canvas.width=54*scale;canvas.height=56*scale;drawing.side=54*scale;drawing.radius=radius;drawing.opacity=50;drawing.clip=null;
+ drawing.offsetX=0;drawing.offsetY=offset*scale;drawing.line=insets.map(v=>v*scale);
+ const surface=new Cairo.ImageSurface(Cairo.Format.ARGB32,canvas.width,canvas.height);draw(null,new Cairo.Context(surface));
+ const file=${JSON.stringify(path.join(directory,'line.png'))};surface.writeToPNG(file);
+ const image=imports.gi.GdkPixbuf.Pixbuf.new_from_file(file),bytes=image.get_pixels();
+ const alpha=([x,y])=>{const row=Math.floor((y-offset)*scale);return row<0||row>=canvas.height?0:bytes[row*image.get_rowstride()+Math.floor(x*scale)*4+3];};
+ if(alpha(line)!==0)throw new Error('background covers the theme line: '+[insets,radius,offset,scale]);
+ if(Math.abs(alpha(beside)-128)>1 && !(offset && insets[1]))throw new Error('background lost more than the line: '+[insets,radius,offset,scale]);
+}
+drawing.line=null;drawing.offsetY=0;
 engine._itemBackgrounds.delete(actor);
 if(draw(canvas,{setOperator(){throw new Error('retired item background touched Cairo');}})!==false)throw new Error('retired item background still paints');
+print('OK real CJS/Cairo: the theme line stays uncovered on the four edges at scales 1/2');
 print('OK real CJS/Cairo: exact editor maximum draws equal circles on 54x70px/wide frames at scales 1/2');
 print('OK real CJS/Cairo: 60 px request / 54 px allocation stays circular and centred');
 print('OK real CJS/Cairo: clipped animation preserves red/green/blue hover and opacity at scales 1/2');

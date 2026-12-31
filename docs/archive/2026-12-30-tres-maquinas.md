@@ -160,7 +160,7 @@ Arrastar, redimensionar e abrir o menu estão no nível do Cinnamon sem a extens
 
 ## Revisão da geometria
 
-Feita depois da tabela acima, antes do envio. O código foi relido e cada pulo ou perda foi reproduzido em teste antes da correção. Medido no Positivo (Mint 27, Wayland) e no AMD (Mint 22.3, X11). **Ainda não rodou no Mint 27 com X11.**
+Feita depois da tabela acima, antes do envio. O código foi relido e cada pulo ou perda foi reproduzido em teste antes da correção. Medido no Positivo (Mint 27, Wayland) e no AMD (Mint 22.3, X11). O Mint 27 com X11 foi conferido em 31/12 (última seção).
 
 | Situação | Antes | Depois |
 |---|---|---|
@@ -178,11 +178,11 @@ A volta dos ícones do dock também passou à animação nativa: 3,4 para 2,3 ms
 
 Bateria final: ocultação 380 de 380 no AMD e 379 de 380 no Wayland, com a falha já conhecida na borda entre os monitores. Uso prolongado de 3 min sem falha nos dois. Atualização a partir da 3.6.0 e volta sem perda. No Overview, as mesmas diferenças da versão anterior.
 
-**Pendente:** no teste de dois monitores (Wayland), a parte de resolução e posição passou (9 de 9). As partes de desligar um monitor e trocar o principal foram interrompidas. Uma tentativa anterior delas não vale: partiu de dois painéis, e o teste espera um.
+**Dois monitores (Wayland):** neste dia só a parte de resolução e posição terminou (9 de 9). As partes de desligar um monitor e trocar o principal foram interrompidas e passaram em 31/12 (última seção). Uma tentativa anterior delas não vale: partiu de dois painéis, e o teste espera um.
 
 ## Edição de estilo com o painel oculto
 
-Feita no mesmo dia, longe das máquinas de teste: leitura do código e três sessões isoladas do Cinnamon 6.6.9 (Wayland aninhado, desenho por software) neste computador. **Falta confirmar em computador real.** Os tempos dessas sessões não servem como medida de fluidez.
+Feita no mesmo dia, longe das máquinas de teste: leitura do código e três sessões isoladas do Cinnamon 6.6.9 (Wayland aninhado, desenho por software) neste computador. Confirmada em computador real em 31/12 (última seção). Os tempos dessas sessões não servem como medida de fluidez.
 
 Cada opção foi mudada com o dock visível e depois com o dock oculto. O estado de cada botão (indicador, fundo, recorte, posição do ícone, hover) tinha de ser igual no fim.
 
@@ -249,3 +249,30 @@ A bateria de estilo rodou na sessão real, com os applets e as janelas do usuár
 **Avisos que não são defeito:** três combinações encostam na borda ou viram painel inteiro porque havia uma janela maximizada, como a opção manda; a quarta tinha 700 px de largura, e os botões ficavam com 1 px. Com o ponteiro parado sobre um ícone enquanto o painel é escondido à força, o hover continua ativo no X11; acontece igual só com o Cinnamon.
 
 **Cuidado com a simulação:** ao iniciar, o `xapp-sn-watcher` apaga `/dev/shm/xapp-tmp-*.png`, inclusive os da sessão real. As sessões simuladas agora usam um `/dev/shm` próprio.
+
+## Conferência em computador real (31/12/2026)
+
+Versão final (`f66ab3c`) no Positivo A2100 (Mint 27, dois monitores, em Wayland e depois em X11) e no AMD (Mint 22.3, X11). As duas máquinas foram restauradas no fim e conferidas com os backups.
+
+| Verificação | Mint 27 Wayland | Mint 27 X11 | Mint 22.3 X11 |
+|---|---|---|---|
+| 258 combinações nas quatro bordas | 246 | 246 | 258 |
+| 29 mudanças de estilo com o painel oculto, dois tipos de ocultação | 58 de 58 | 58 de 58 | 58 de 58 |
+| Ocultação | 380 de 380 | 380 de 380 | 380 de 380 |
+| Desligar monitor, trocar o principal, resolução e posição | 28 de 28 | 28 de 28 | um monitor só |
+| Mudanças seguidas procurando layout antigo no fim | 222, nenhum | 160, nenhum | 88, nenhum |
+| Uso prolongado de 3 min | 71 rodadas, 0 problemas | 73 rodadas, 0 problemas | 63 rodadas, 0 problemas |
+
+Applets, dois painéis, dois monitores e desligar a extensão rodaram dezenas de vezes em cada sistema. No X11 do Mint 27 foram 62 rodadas sem aviso. No Wayland, uma rodada de dois monitores deu 2 avisos (abaixo).
+
+**As 12 combinações que faltam no Mint 27** são todas do painel à esquerda, na borda comum aos dois monitores: depois de a espessura ir de 56 para 90 com o painel oculto, ele não volta pelo ponteiro. Acontece igual com a extensão desligada. No Wayland, outras 9 só passaram na repetição com a lista de janelas sozinha: os botões não cabiam e a lista do 6.8 rolava, então o teste apontava para o lugar errado.
+
+**Fluidez no Mint 27 com X11:** 1 pausa acima de 25 ms em 10 aparições do painel com a extensão, 4 em 10 sem ela. No hover, 7 pausas com a extensão e 1 sem; a pior foi de 36 e 35 ms.
+
+**Visto e não explicado por completo:** no Wayland, o traço do indicador apareceu com 54 px em vez de 39 em 1 de 20 rodadas de dois monitores. Não se repetiu em 41 rodadas. Parece um instante da transição, sem prova.
+
+**Já conhecidos:** no X11 o hover continua ativo sob o ponteiro parado quando o painel é escondido à força, também sem a extensão. Mudar a espessura para 36 com o painel oculto ainda mostra um quadro com a medida antiga.
+
+**Defeito encontrado pelo usuário durante os testes e corrigido:** com os indicadores personalizados desligados e "Arredondamento do fundo dos aplicativos" acima de zero, a linha azul do tema acompanhava os cantos do botão e as pontas subiam em volta do ícone. A linha é a borda de 2 px que o tema põe em um lado do botão, e a extensão arredondava o botão além do fundo que desenha. O fundo desenhado também cobria essa linha no app em foco, até com arredondamento zero quando a animação dos ícones estava ligada. Agora o botão fica reto quando o tema usa borda em um lado só, e o fundo deixa livre o lugar da linha visível. Um tema com contorno nos quatro lados continua com os cantos arredondados.
+
+Com essa correção, em X11, foram repetidas só as verificações que passam por ela: 29 de 29 mudanças de estilo com o painel oculto em cada máquina, e as 131 combinações com os indicadores personalizados desligados. No Mint 22.3 passaram 131; no Mint 27, 124, e as outras 7 são da borda comum aos dois monitores, descrita acima. No Wayland a correção não foi repetida.

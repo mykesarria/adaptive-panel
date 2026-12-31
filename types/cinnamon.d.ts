@@ -99,6 +99,7 @@ declare namespace Gjs {
         get_background_color(): Color;
         get_background_gradient?(): [number, Color, Color];
         get_border_width(side: number): number;
+        get_border_color(side: number): Color;
         get_parent(): ThemeNode | null;
         get_theme(): unknown;
         get_element_type(): unknown;

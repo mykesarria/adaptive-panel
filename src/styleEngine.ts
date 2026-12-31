@@ -82,6 +82,8 @@ interface ItemBackgroundRecord {
     offsetX: number;
     offsetY: number;
     unpainted?: boolean;
+    /** Left, top, right and bottom space of the visible theme line, which this canvas would cover. */
+    line: AP.RectVector | null;
 }
 
 function itemBackgroundRect(width: number, height: number, radius: number, cx = width / 2, cy = height / 2, commonSide = Math.min(width, height)): Gjs.Rect & { radius: number } {
@@ -1878,8 +1880,10 @@ class StyleEngine implements AP.StyleEngineInstance {
             const side = Math.min(width, height, record.side || Math.min(width, height));
             const progress = side > 0 ? Math.min(1, 2 * record.radius * (Number(global.ui_scale) || 1) / side) : 0;
             const prefs = this._windowIndicators.get(record.actor)?.prefs;
-            record.offsetX = (cx - width / 2) * progress;
-            record.offsetY = (cy - height / 2) * progress;
+            const offsetX = (cx - width / 2) * progress, offsetY = (cy - height / 2) * progress;
+            if (record.line && (record.offsetX !== offsetX || record.offsetY !== offsetY)) record.canvas.invalidate();
+            record.offsetX = offsetX;
+            record.offsetY = offsetY;
             this._translateItemBackground(record, !!(prefs?.appIconHoverAnimationEnabled && prefs.appIconHoverAnimationBackgroundEnabled));
         }
     }
@@ -2026,7 +2030,7 @@ class StyleEngine implements AP.StyleEngineInstance {
             background.set_position(0, 0);
             record = { panelId, actor, content: actor.get_content?.(), canvas, background, signals: [], draw: 0,
                 radius, color, opacity, nativeStyle, nativeState: null, iconBox: null, clip: null, side,
-                buttonSide: this._applicationBackgroundSide([actor]), offsetX: 0, offsetY: 0 };
+                buttonSide: this._applicationBackgroundSide([actor]), offsetX: 0, offsetY: 0, line: null };
             const drawing = record;
             record.draw = canvas.connect("draw", (_canvas: unknown, context: unknown) => {
                 if (this._itemBackgrounds.get(actor) !== drawing || drawing.background !== background) return false;
@@ -2051,6 +2055,14 @@ class StyleEngine implements AP.StyleEngineInstance {
                 // Clip in Cairo so nested offscreen effects cannot alter hover colours.
                 if (drawing.clip) {
                     path(...drawing.clip.frame, drawing.clip.radius);
+                    cr.clip();
+                }
+                if (drawing.line) {
+                    const [left, top, right, bottom] = drawing.line, far = 2 * (canvas.width + canvas.height);
+                    const x1 = left ? left - drawing.offsetX : -far, y1 = top ? top - drawing.offsetY : -far;
+                    const x2 = right ? canvas.width - right - drawing.offsetX : far;
+                    const y2 = bottom ? canvas.height - bottom - drawing.offsetY : far;
+                    path(x1, y1, x2 - x1, y2 - y1, 0);
                     cr.clip();
                 }
                 const rect = itemBackgroundRect(canvas.width, canvas.height, drawing.radius * (Number(global.ui_scale) || 1), undefined, undefined, drawing.side || undefined);
@@ -2115,13 +2127,39 @@ class StyleEngine implements AP.StyleEngineInstance {
         return true;
     }
 
+    /**
+     * Themes mark an open application with a border on one side of its button.
+     * Reserves its place in the painted background and tells whether there is one:
+     * such a button must stay square, or the line bends with its corners.
+     */
+    private _reserveThemeLine(record: WindowIndicatorRecord): boolean {
+        const drawing = this._itemBackgrounds.get(record.actor);
+        if (!drawing) return false;
+        let found = false, line: AP.RectVector | null = null;
+        if (!record.prefs.windowIndicatorsEnabled && record.actor.get_stage?.() !== null) {
+            try {
+                const node = (record.actor as Gjs.StActor).get_theme_node();
+                const sides = [St.Side.LEFT, St.Side.TOP, St.Side.RIGHT, St.Side.BOTTOM];
+                const [left, top, right, bottom] = sides.map(side => node.get_border_width(side));
+                const bordered = sides.filter(side => node.get_border_width(side) > 0);
+                found = bordered.length === 1;
+                if (found && node.get_border_color(bordered[0]).alpha > 0) line = [left, top, right, bottom];
+            } catch (e) { }
+        }
+        if (String(drawing.line) !== String(line)) {
+            drawing.line = line;
+            drawing.canvas.invalidate();
+        }
+        return found;
+    }
+
     // St restyles a button and everything in it for any change of this text, so the
     // same look must always give the same text, with or without the pointer.
-    private _windowItemStyle(record: WindowIndicatorRecord, background: string | null): string {
+    private _windowItemStyle(record: WindowIndicatorRecord, background: string | null, square: boolean): string {
         const { windowIndicatorsEnabled: indicators, windowIndicatorBackgroundRadius: radius } = record.prefs;
         const extras: string[] = [];
         if (indicators) extras.push("border-color: transparent; border-image: none; box-shadow: none; background-image: none;");
-        if (radius > 0 || (indicators && background)) extras.push(backgroundRadius(radius));
+        if ((radius > 0 && !square) || (indicators && background)) extras.push(backgroundRadius(radius));
         if (background) extras.push(`background-color: ${background};`);
         return this._appendInlineStyle(record.originalStyle, extras.join("\n"));
     }
@@ -2138,7 +2176,7 @@ class StyleEngine implements AP.StyleEngineInstance {
         const highlight = cssAlpha(customHover ? record.prefs.appIconHoverOpacity : clampPercent(backgroundOpacity, 0) + (record.hovered ? 14 : 0));
         const painted = this._paintItemBackground(record.panelId, record.actor, record.prefs.windowIndicatorBackgroundRadius, color, Number(highlight) * 100, undefined, record.prefs.appIconHoverAnimationEnabled);
         const background = painted ? "transparent" : `rgba(${color.red}, ${color.green}, ${color.blue}, ${highlight})`;
-        const wanted = this._windowItemStyle(record, background);
+        const wanted = this._windowItemStyle(record, background, painted && this._reserveThemeLine(record));
         if (current !== wanted) {
             try { record.actor.set_style(wanted); } catch (e) { }
         }
@@ -2173,7 +2211,7 @@ class StyleEngine implements AP.StyleEngineInstance {
             record.originalStyle = current === null ? null : current.replace(record.appliedStyle, () => record.originalStyle || "");
         const painted = this._paintItemBackground(record.panelId, record.actor, record.prefs.windowIndicatorBackgroundRadius,
             { red: 0, green: 0, blue: 0 }, 0, record.originalStyle, record.prefs.appIconHoverAnimationEnabled);
-        const wanted = this._windowItemStyle(record, painted ? "transparent" : null);
+        const wanted = this._windowItemStyle(record, painted ? "transparent" : null, painted && this._reserveThemeLine(record));
         if (current !== wanted) record.actor.set_style?.(wanted);
         record.appliedStyle = wanted;
     }

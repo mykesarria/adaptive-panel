@@ -35,6 +35,7 @@ The project follows [Semantic Versioning](https://semver.org).
 - On Wayland, a floating dock stayed visible after the pointer left through the gap at the screen edge.
 - Icons were off center on a panel with a border.
 - The classic Window List lost the theme's color on rounded buttons without indicators.
+- With custom indicators off, the theme's line under an open application bent around a rounded button, and the focused application's line was hidden by its background.
 - Rounded windows had a dark line at the edges, and lost part of their shadow on Cinnamon 6.6. Tiled windows were never rounded.
 - A full disk could empty the saved settings.
 - An error while the extension was turned on or off could leave a panel customized until the end of the session.

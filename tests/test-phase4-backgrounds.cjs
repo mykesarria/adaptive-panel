@@ -137,3 +137,62 @@ test('reused actors hand off applet and window styling without losing foreign CS
     assert.equal(e.errors.length,0);assert.equal(e.sources.size,0);
   }
 });
+
+// The Mint themes draw their line as a border on one side of the button.
+function themedButton(edge, {active = true, all = false, themeLine = true} = {}) {
+    const item=new Actor({x:0,y:0,width:54,height:56,styleClass:'grouped-window-list-item-box '+edge});
+    const icon=new Actor({x:3,y:3,width:48,height:48});
+    item.add_child(icon);item._delegate={iconBox:icon,groupState:{metaWindows:[{}]}};
+    if(active)item.pseudos.add('active');
+    const sides={top:0,bottom:1,left:2,right:3};
+    item.get_theme_node=()=>({get_background_color:()=>({red:80,green:80,blue:80,alpha:255}),
+        get_border_width:side=>themeLine&&(all||side===sides[edge])?2:0,
+        get_border_color:()=>({red:53,green:132,blue:228,alpha:item.pseudos.has('active')?255:0})});
+    return item;
+}
+function withButton(item, prefs, check) {
+    const e=environment(),engine=e.ext._styleEngine;
+    e.actor.add_child(item);e.panel._centerBox=item;e.ext.enable();setPanelPrefs(e,prefs);
+    check(e,engine,()=>engine._itemBackgrounds.get(item));
+    e.ext.disable();assert.equal(e.errors.length,0);
+}
+
+test('the theme line of an open application stays straight under a rounded background',()=>{
+  for(const edge of ['bottom','top','left','right'])for(const radius of [12,64]){
+    const item=themedButton(edge);
+    withButton(item,{windowIndicatorBackgroundRadius:radius},(e,engine,drawing)=>{
+        assert.ok(!item.style.includes('border-radius'),`${edge}: a rounded button bends the line of the theme`);
+        assert.equal(drawing().radius,radius,'the painted background keeps its rounding');
+        setPanelPrefs(e,{appIconHoverHighlightEnabled:true});item.emit('enter-event');
+        assert.ok(!item.style.includes('border-radius'),'the highlight cannot bend it either');
+        item.emit('leave-event');
+        setPanelPrefs(e,{windowIndicatorsEnabled:true});
+        assert.ok(item.style.includes(`border-radius: ${radius}px;`),'custom indicators replace the line');
+        assert.equal(drawing().line,null);
+    });
+  }
+});
+
+test('a theme with a whole outline, or with no line, keeps the rounded button',()=>{
+    for(const options of [{all:true},{themeLine:false}]){
+        const item=themedButton('bottom',options);
+        withButton(item,{windowIndicatorBackgroundRadius:18},(_e,_engine,drawing)=>{
+            assert.ok(item.style.includes('border-radius: 18px;'));assert.equal(drawing().line,null);
+        });
+    }
+});
+
+test('the painted background leaves the visible theme line uncovered',()=>{
+  for(const [edge,insets] of [['bottom',[0,0,0,2]],['top',[0,2,0,0]],['left',[2,0,0,0]],['right',[0,0,2,0]]])for(const radius of [0,64]){
+    const item=themedButton(edge,{active:false});
+    withButton(item,{windowIndicatorBackgroundRadius:radius,appIconHoverAnimationEnabled:true},(e,_engine,drawing)=>{
+        assert.equal(drawing().line,null,'a transparent line needs no room: the hover fills the button');
+        let repaints=0;const canvas=drawing().canvas,invalidate=canvas.invalidate;
+        canvas.invalidate=function(...args){repaints++;return invalidate?.apply(this,args);};
+        item.pseudos.add('active');e.ext._syncAllPanels(true);
+        assert.equal(JSON.stringify(drawing().line),JSON.stringify(insets));assert.ok(repaints>0,'opening a window repaints');
+        repaints=0;e.ext._syncAllPanels(true);assert.equal(repaints,0,'an unchanged line repaints nothing');
+        item.pseudos.delete('active');e.ext._syncAllPanels(true);assert.equal(drawing().line,null);
+    });
+  }
+});
